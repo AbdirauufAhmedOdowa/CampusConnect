@@ -29,3 +29,20 @@ class Listing(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class Deal(models.Model):
+    listing = models.ForeignKey(Listing, on_delete=models.SET_NULL, null=True)
+    buyer = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="purchases", on_delete=models.CASCADE)
+    seller = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="sales", on_delete=models.CASCADE)
+    title = models.CharField(max_length=80)
+    price = models.DecimalField(max_digits=8, decimal_places=2)
+    status = models.CharField(max_length=15, default="Pending")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pk"]
+        constraints = [models.UniqueConstraint(fields=["listing"], condition=models.Q(status__in=["Pending", "Completed"]), name="one_open_or_completed_deal")]
+
+    def __str__(self):
+        return f"{self.title} ({self.status})"

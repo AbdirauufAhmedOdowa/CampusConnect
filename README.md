@@ -20,15 +20,28 @@ On Linux or macOS, create the environment with `python3 -m venv .venv` and repla
 
 ## Class walkthrough
 
-1. Filter by Textbooks. Search for “Algorithms” and open the listing. Nine sample listings have fictional sellers and generated photos. Sample contacts are disabled.
-2. Choose Log in, then Create account. Choose Sell an item and add a photo, price, condition, pickup location and description. For a classroom test, use a fictional number such as +12025550123. Never send a test message to a stranger.
-3. Open My listings and edit the price. In a second browser profile create a buyer account, save the listing, and open Saved. The buyer can see a WhatsApp link but cannot edit the listing.
-4. As the seller, mark it sold. Refresh the buyer's page to see it disappear. Relist it or delete it.
-5. To demonstrate the admin dashboard, run `python manage.py createsuperuser` in an activated environment and visit http://127.0.0.1:8000/admin/. No default administrator is provided.
+1. Choose **Sign up**. Enter a name, email and a new CampusConnect password. Registration starts a session automatically. Sign in with the email and password on your next visit. The address is used for login and is visible to administrators. The project does not verify inbox access or send mail.
+2. Open Browse and filter by Textbooks. Search for “Algorithms”. Nine sample listings have fictional sellers and generated photos. The Examples tab shows three practice sales worth $75. Try demo purchase adds examples locally on this device. These never count toward real sales.
+3. Choose Sell an item and add a photo, price, condition, pickup location and description. For a classroom test use a fictional number such as +12025550123. Open My listings to change the price.
+4. In a second browser profile, create a buyer account and request the posted item. The seller can open Dashboard, refresh and confirm completion after payment and pickup. Either party may cancel a pending request. Completed orders retain the original price after listing removal. Mark as sold only changes availability for offline sales.
+5. Use an existing Django superuser or run `..venvScriptspython.exe manage.py createsuperuser` once. Open http://127.0.0.1:8000/admin/ and sign in with the username. Visit the main site in that browser for the Admin tab. The directory, moderation actions and all orders are restricted to superusers.
+
+## Updating a Windows Git checkout
+
+Stop the development server with Ctrl+C, then run these commands in the CampusConnect folder. If the folder came from a ZIP, download the updated repository into a separate folder and use the first-time setup above. Keep your database backed up.
+
+```powershell
+git pull --ff-only origin main
+..venvScriptspython.exe manage.py migrate
+..venvScriptspython.exe manage.py seed
+..venvScriptspython.exe manage.py runserver
+```
+
+This repository runs Django with its own database. A separate hosted preview has its own accounts, listings and administrator. Changes in one database do not sync to the other.
 
 ## How it works
 
-- **Model** — market/models.py defines Listing. One seller can own many listings through a foreign key. The saved_by field connects many students to many listings.
+- **Model** — market/models.py defines Listing and Deal. A conditional uniqueness constraint prevents two open orders for one item. One seller can own many listings through a foreign key. The saved_by field connects many students to many listings.
 - **Views and routes** — config/urls.py maps URLs to market/views.py. Django checks sessions, CSRF tokens and seller ownership before changing data.
 - **Forms** — market/forms.py validates input. Pillow converts uploads to smaller JPEGs stored in the database. This is intended for a small class project.
 - **Template** — market/templates/market.html renders the homepage. Django passes listing data through json_script. market/static/market.js filters, sorts and submits forms. Bootstrap, Lucide and Plus Jakarta Sans are included locally with their licenses.

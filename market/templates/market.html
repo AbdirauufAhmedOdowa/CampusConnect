@@ -13,24 +13,37 @@
   <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}/">
   <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'img/campus.webp' %}">
   <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
-  <link rel="stylesheet" href="{% static 'market.css' %}">
+  <link rel="stylesheet" href="{% static 'market.css' %}?v=6">
+  <link rel="stylesheet" href="{% static 'dashboard.css' %}?v=6">
 </head>
-<body>
+<body class="guest">
 <header>
   <div class="wrap bar">
     <a class="brand" href="/" aria-label="CampusConnect home"><i data-lucide="graduation-cap"></i>Campus<span>Connect</span></a>
     <nav>
+      <button data-page="dashboard"><i data-lucide="layout-grid"></i>Dashboard</button>
       <button data-page="browse" class="active"><i data-lucide="store"></i>Browse</button>
       <button data-page="saved"><i data-lucide="heart"></i>Saved</button>
       <button data-page="mine"><i data-lucide="package"></i>My listings</button>
+      <button data-page="admin" hidden>Admin</button>
     </nav>
+    <div class="guestActions"><button id="signTab">Sign in</button><button id="joinTab" class="primary">Sign up</button></div>
     <div class="actions">
       <button id="account">Log in</button>
       <button class="primary" id="sell"><i data-lucide="plus"></i>Sell an item</button>
     </div>
   </div>
 </header>
-<main class="wrap">
+<section class="authPage wrap" id="gate">
+  <div class="poster">
+    <div><h1>Buy and sell<br>on campus.</h1><p>Trade textbooks, tech and everyday essentials with other students in Mogadishu.</p></div>
+    <img src="{% static 'img/campus.webp' %}" alt="Two students exchanging books on campus">
+  </div>
+  <div id="entry"></div>
+</section>
+<main class="wrap" id="market">
+  <section id="dash" hidden></section>
+  <section id="shop">
   <section class="hero" id="hero">
     <img src="{% static 'img/campus.webp' %}" alt="">
     <div>
@@ -64,12 +77,13 @@
     </article>
     {% endif %}{% endfor %}
   </div>
+  </section>
 </main>
 <footer class="wrap"><span>CampusConnect</span><span id="note">Student marketplace · Mogadishu</span></footer>
 <dialog aria-labelledby="dialogtitle"><button id="close" aria-label="Close"><i data-lucide="x"></i></button><section id="panel"></section></dialog>
 <div id="toast" role="status" hidden></div>
 {{ data|json_script:"initial" }}
 <script src="{% static 'vendor/icons.js' %}"></script>
-<script src="{% static 'market.js' %}"></script>
+<script src="{% static 'market.js' %}?v=6"></script>
 </body>
 </html>

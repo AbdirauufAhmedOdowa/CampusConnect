@@ -11,8 +11,8 @@ from .models import Listing
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
 class MarketTests(TestCase):
     def setUp(self):
-        self.seller = User.objects.create_user("seller")
-        self.buyer = User.objects.create_user("buyer")
+        self.seller = User.objects.create_user("seller", password="seller-test")
+        self.buyer = User.objects.create_user("buyer", password="buyer-test")
         self.client.force_login(self.seller)
         self.fields = dict(title="Notebook", price="3.50", condition="Good",
                            category="Supplies", pickup="Library", description="Unused",
@@ -29,12 +29,12 @@ class MarketTests(TestCase):
     def test_register_login_logout(self):
         password = "A-Test-phrase-1897"
         url = "/account/register/"
-        signup = dict(username="visitor", password1=password, password2=password)
+        signup = dict(name="Visitor", email="visitor@example.com", password1=password, password2=password)
         self.assertEqual(self.client.post(url, signup).status_code, 200)
-        self.assertEqual(self.client.get("/").context["data"]["user"], "visitor")
+        self.assertEqual(self.client.get("/").context["data"]["user"], "Visitor")
         self.assertEqual(self.client.post("/account/logout/").status_code, 200)
         self.assertEqual(self.client.post(url, signup).status_code, 400)
-        self.assertEqual(self.client.post("/account/login/", dict(username="visitor", password=password)).status_code, 200)
+        self.assertEqual(self.client.post("/account/login/", dict(email="VISITOR@example.com", password=password)).status_code, 200)
 
     def test_crud(self):
         path = self.create()
@@ -61,9 +61,11 @@ class MarketTests(TestCase):
 
     def test_sold_and_relist(self):
         path = self.create()
+        other = Client()
+        other.force_login(self.buyer)
         for visible in [False, True]:
             self.client.post(path+"sold/")
-            self.assertEqual(bool(Client().get("/").context["data"]["items"]), visible)
+            self.assertEqual(bool(other.get("/").context["data"]["items"]), visible)
             self.assertContains(self.client.get("/"), "Notebook")
 
     def test_guests(self):
@@ -73,6 +75,47 @@ class MarketTests(TestCase):
         self.assertEqual(guest.post("/items/new/").status_code, 403)
         self.assertEqual(guest.post(path+"save/").status_code, 403)
         self.assertEqual(guest.get(path+"delete/").status_code, 405)
+
+    def test_order_permissions(self):
+        path = self.create()
+        buyer, outsider = Client(), Client()
+        buyer.force_login(self.buyer)
+        stranger = User.objects.create_user("third")
+        outsider.force_login(stranger)
+        self.assertEqual(self.client.post(path+"buy/").status_code, 400)
+        self.assertEqual(buyer.post(path+"buy/").status_code, 200)
+        self.assertEqual(outsider.post(path+"buy/").status_code, 409)
+        self.assertEqual(self.client.post(path+"edit/", self.fields).status_code, 409)
+        order = buyer.get("/api/state/").json()["deals"][0]
+        self.assertTrue(order["buying"])
+        url = "/deals/%s/" % order["id"]
+        self.assertEqual(outsider.get("/api/state/").json()["deals"], [])
+        self.assertEqual(outsider.post(url+"cancel/").status_code, 403)
+        self.assertEqual(buyer.post(url+"complete/").status_code, 403)
+        self.assertEqual(self.client.post(url+"complete/").status_code, 200)
+        self.assertEqual(self.client.post(url+"complete/").status_code, 409)
+        self.assertTrue(Listing.objects.get().sold)
+        self.client.post(path+"delete/")
+        sale = buyer.get("/api/state/").json()["deals"][0]
+        self.assertEqual((sale["price"], sale["status"]), ("3.50", "Completed"))
+
+    def test_admin_and_guests(self):
+        path = self.create()
+        guest = Client()
+        self.assertEqual(guest.get(path+"photo/").status_code, 403)
+        self.assertEqual(guest.get("/api/state/").json()["items"], [])
+        guest.force_login(self.buyer)
+        guest.post(path+"buy/")
+        admin = Client()
+        admin.force_login(User.objects.create_superuser("owner", "owner@example.com", "pw"))
+        url = "/members/%s/toggle/" % self.buyer.pk
+        self.assertEqual(self.client.post(url).status_code, 403)
+        self.assertEqual(self.client.get("/api/state/").json()["members"], [])
+        self.assertEqual(len(admin.get("/api/state/").json()["members"]), 3)
+        self.assertEqual(admin.post(url).status_code, 200)
+        self.assertFalse(guest.get("/api/state/").json()["user"])
+        self.assertEqual(self.client.get("/api/state/").json()["deals"][0]["status"], "Cancelled")
+        self.assertEqual(admin.post(url).status_code, 200)
 
     def test_invalid_data(self):
         self.assertEqual(self.client.post("/items/new/", self.fields).status_code, 400)
@@ -107,5 +150,6 @@ class DiscoveryTests(TestCase):
         call_command("seed")
         page = self.client.get("/", secure=True)
         self.assertContains(page, 'rel="canonical" href="https://testserver/"')
-        self.assertContains(page, '<strong>Introduction to Algorithms</strong>')
+        self.assertNotContains(page, 'Introduction to Algorithms')
+        self.assertContains(page, 'id="entry"')
         self.assertContains(page, 'Student Marketplace in Mogadishu')
