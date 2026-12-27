@@ -73,12 +73,12 @@ function render() {
     $('#grid').innerHTML = items.map(item => `
         <article>
             <div class="cover">
-                <img src="${esc(item.image)}" alt="">
+                <img src="${esc(item.image)}" alt="${esc(item.title)}">
                 <button class="save ${item.saved?'chosen':''}" data-save="${item.id}" aria-label="${item.saved?'Unsave':'Save'} ${esc(item.title)}" aria-pressed="${item.saved}">${icons.heart}</button>
                 <span class="tag">${item.sold?'Sold':esc(item.condition)}</span>
             </div>
             <div class="line"><button class="item" data-id="${item.id}">${esc(item.title)}</button><span class="price">${price(item)}</span></div>
-            <div class="meta">${icons['map-pin']}${esc(item.pickup)} <time>· ${age(item.date)}</time></div>
+            <div class="meta">${icons['map-pin']}${esc(item.pickup)} <time>· ${item.sample?'Sample':age(item.date)}</time></div>
         </article>`).join('');
     if (!items.length) {
         const message = {browse:'Try another keyword or category.',saved:'Tap the heart on a listing to save it here.',mine:'Post something you no longer use.'};

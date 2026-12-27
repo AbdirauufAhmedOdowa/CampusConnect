@@ -4,7 +4,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>CampusConnect · Student Marketplace</title>
+  <title>CampusConnect | Student Marketplace in Mogadishu</title>
+  <meta name="description" content="Buy and sell secondhand textbooks, laptops and campus essentials in Mogadishu. Browse student listings, compare prices and arrange pickup with sellers.">
+  <meta name="robots" content="index,follow">
+  <link rel="canonical" href="{{ request.scheme }}://{{ request.get_host }}/">
+  <meta property="og:title" content="CampusConnect | Student Marketplace in Mogadishu">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}/">
+  <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'img/campus.webp' %}">
   <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
   <link rel="stylesheet" href="{% static 'market.css' %}">
 </head>
@@ -28,7 +35,7 @@
     <img src="{% static 'img/campus.webp' %}" alt="">
     <div>
       <h1>Buy and sell on campus.</h1>
-      <p>Find secondhand essentials from students near you.</p>
+      <p>Find secondhand essentials from students in Mogadishu.</p>
       <form id="search" role="search">
         <i data-lucide="search"></i>
         <input type="search" id="query" aria-label="Search listings" placeholder="Search for books, laptops, and more…">
@@ -48,7 +55,15 @@
       </select><i data-lucide="chevron-down"></i>
     </label>
   </div>
-  <div id="grid" aria-live="polite"></div>
+  <div id="grid" aria-live="polite">
+    {% for item in data.items %}{% if not item.sold %}
+    <article>
+      <div class="cover"><img src="{{ item.image }}" alt="{{ item.title }}"></div>
+      <div class="line"><strong>{{ item.title }}</strong><span class="price">${{ item.price }}</span></div>
+      <p class="meta">{% if item.sample %}Sample · {% endif %}{{ item.category }} · {{ item.pickup }}</p>
+    </article>
+    {% endif %}{% endfor %}
+  </div>
 </main>
 <footer class="wrap"><span>CampusConnect</span><span id="note">Student marketplace · Mogadishu</span></footer>
 <dialog aria-labelledby="dialogtitle"><button id="close" aria-label="Close"><i data-lucide="x"></i></button><section id="panel"></section></dialog>

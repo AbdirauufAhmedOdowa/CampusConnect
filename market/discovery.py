@@ -1,0 +1,20 @@
+"""Expose the public homepage to search engines without listing private routes."""
+from django.http import HttpResponse
+from django.views.decorators.http import require_safe
+from xml.sax.saxutils import escape
+
+
+@require_safe
+def robots(request):
+    sitemap = request.build_absolute_uri("/sitemap.xml")
+    rules = f"User-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /account/\nSitemap: {sitemap}\n"
+    return HttpResponse(rules, content_type="text/plain; charset=utf-8")
+
+
+@require_safe
+def sitemap(request):
+    root = escape(request.build_absolute_uri("/"))
+    xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+           f'<url><loc>{root}</loc></url></urlset>')
+    return HttpResponse(xml, content_type="application/xml")

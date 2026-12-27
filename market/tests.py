@@ -93,3 +93,19 @@ class MarketTests(TestCase):
             call_command("seed")
         self.assertEqual(Listing.objects.count(), 9)
         self.assertFalse(Listing.objects.first().seller.has_usable_password())
+
+
+class DiscoveryTests(TestCase):
+    def test_links(self):
+        from xml.etree import ElementTree
+        host = "https://testserver/"
+        self.assertContains(self.client.get("/robots.txt", secure=True), "Sitemap: " + host + "sitemap.xml")
+        xml = self.client.get("/sitemap.xml", secure=True).content
+        self.assertEqual(ElementTree.fromstring(xml)[0][0].text, host)
+
+    def test_public_html(self):
+        call_command("seed")
+        page = self.client.get("/", secure=True)
+        self.assertContains(page, 'rel="canonical" href="https://testserver/"')
+        self.assertContains(page, '<strong>Introduction to Algorithms</strong>')
+        self.assertContains(page, 'Student Marketplace in Mogadishu')
