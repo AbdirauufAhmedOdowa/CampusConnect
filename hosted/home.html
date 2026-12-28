@@ -13,9 +13,10 @@
   <meta property="og:url" content="https://testserver/">
   <meta property="og:image" content="https://testserver/static/img/gear.webp">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CampusConnect","url":"https://testserver/"}</script>
-  <link rel="stylesheet"  href="/static/vendor/bootstrap.min.css">
-  <link rel="stylesheet" href="/static/market.css?v=30">
-  <link rel="stylesheet" href="/static/dashboard.css?v=30">
+  <link rel="preload" href="/static/vendor/dmsans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/market.css?v=35">
+  <link rel="stylesheet" href="/static/dashboard.css?v=35">
 </head>
 <body>
 <header>
@@ -58,7 +59,7 @@
 
   <div id="categories" role="group" aria-label="Categories"></div>
   <div class="heading">
-    <h2 id="title">Latest listings</h2>
+    <div class="results-title"><h2 id="title">Latest listings</h2><span id="count"></span></div>
     <label class="sort"><i data-lucide="arrow-down-up"></i>
       <select aria-label="Sort listings" id="sort">
         <option value="new">Newest first</option>
@@ -87,6 +88,6 @@
 <div id="toast" role="status" hidden></div>
 <script id="initial" type="application/json">{"items": [], "shops": [], "deals": [], "members": [], "user": "", "admin": false, "email": "", "categories": [], "conditions": []}</script>
 <script src="/static/vendor/icons.js"></script>
-<script src="/static/market.js?v=30"></script>
+<script src="/static/market.js?v=35"></script>
 </body>
 </html>

@@ -261,7 +261,8 @@ function render() {
     if (sort === 'low') items.sort((a,b)=>a.price-b.price);
     if (sort === 'high') items.sort((a,b)=>b.price-a.price);
     if (sort === 'old') items.reverse();
-    $('#title').textContent = q ? 'Search results ('+items.length+')' : category==='All items' ? (viewed?'Shop listings':pages[page]) : category;
+    $('#title').textContent = q ? 'Search results' : category==='All items' ? (viewed?'Shop listings':pages[page]) : category;
+    $('#count').textContent = items.length;
     document.querySelectorAll('[data-category]').forEach(b => {
         b.classList.toggle('active',b.dataset.category===category);
         b.setAttribute('aria-pressed',b.dataset.category===category);
@@ -269,12 +270,13 @@ function render() {
     $('#grid').innerHTML = items.map(item => `
         <article>
             <div class="cover">
-                <img ${picture(item)} alt="${esc(item.title)}">
+                <img loading="lazy" ${picture(item)} alt="${esc(item.title)}">
                 <button class="save ${item.saved?'chosen':''}" data-save="${item.id}" aria-label="${item.saved?'Unsave':'Save'} ${esc(item.title)}" aria-pressed="${item.saved}">${icons.heart}</button>
                 <span class="tag">${item.sold?'Sold':item.locked?'Reserved':esc(item.condition)}</span>
             </div>
+            <div class="product-label"><span>${esc(item.category)}</span><span>${item.sample?'Sample':age(item.date)}</span></div>
             <div class="line"><a href="/product/${item.id}/" class="item" data-id="${item.id}">${esc(item.title)}</a></div>
-            <div class="meta">${icons['map-pin']}${esc(item.pickup)} <time>· ${item.sample?'Sample':age(item.date)}</time></div>
+            <div class="meta">${icons['map-pin']}<span>${esc(item.pickup)}</span></div>
             <div class="purchase"><span class="price">${price(item)}</span>${cartButton(item)}</div>
         </article>`).join('');
     loadPhotos();
@@ -299,12 +301,15 @@ function detail(item) {
     else controls = `${item.locked || item.sold?'<p>Unavailable for new orders</p>':'<button class="primary" id="buy">Request purchase</button>'}
         ${state.user?whatsapp(item.whatsapp,'Hi '+item.seller+', I would like to buy '+item.title+' for '+price(item)+'. Is it available? '+publicLink('product/'+item.id),'Chat on WhatsApp'):'<button class="whatsapp" id="startChat">'+icons['message-circle']+'Chat on WhatsApp</button>'}
         <small>Request a purchase to reserve the item. Chat alone does not place an order.</small>`;
-    openPanel(`<img ${picture(item)} alt="${esc(item.title)}"><h2 id="dialogtitle">${esc(item.title)}</h2>
-        <div class="line"><span class="price">${price(item)}</span><span class="tag">${esc(item.category)} · ${item.sold?'Sold':item.locked?'Reserved':esc(item.condition)}</span></div>
+    openPanel(`<div class="product-view">
+        <div class="product-image"><img ${picture(item)} alt="${esc(item.title)}"></div>
+        <div class="product-info"><div class="product-label">${esc(item.category)}${item.sample?' · Sample':''}</div>
+        <h2 id="dialogtitle">${esc(item.title)}</h2>
+        <div class="line"><span class="price">${price(item)}</span><span class="tag">${item.sold?'Sold':item.locked?'Reserved':esc(item.condition)}</span></div>
         <p>${esc(item.description)}</p>
         <p class="meta">${icons['map-pin']} Pickup at ${esc(item.pickup)}</p>
         <p class="meta">${icons.store} ${item.shopId?' <button class="textlink" id="storeLink">'+esc(item.seller)+'</button>':esc(item.seller)}</p><div class="detailcart">${cartButton(item)}</div>${controls}
-        ${item.visible?'<div class="buttons">'+shareButton('product/'+item.id,'Copy product link')+'</div>':''}`);
+        ${item.visible?'<div class="buttons">'+shareButton('product/'+item.id,'Copy product link')+'</div>':''}</div></div>`);
     if($('#startChat'))$('#startChat').onclick=()=>auth('login',()=>showProduct(item.id));
     loadPhotos();
     if ($('#storeLink'))$('#storeLink').onclick=()=>go('shop/'+item.shopId);
@@ -721,7 +726,7 @@ async function mergeGuest(){
 function cartButton(i){
     if(!available(i))return '';
     const inBag=!!bag()[i.id];
-    return `<button data-add="${i.id}" aria-label="${inBag?'View cart':'Add to cart'} · ${esc(i.title)}">${inBag?'View cart':'+ Add to cart'}</button>`;
+    return `<button data-add="${i.id}" aria-label="${inBag?'View cart':'Add to cart'} · ${esc(i.title)}">${inBag?icons.check:icons.plus}${inBag?'View cart':'Add to cart'}</button>`;
 }
 function adjust(id,qty){
     const cart=bag();

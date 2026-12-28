@@ -1,7 +1,8 @@
 @font-face{font-family:Jakarta;src:url(vendor/jakarta.woff2);font-weight:200 800;font-display:swap}
 :root{--ink:#101e3e;--blue:#d61d62;--muted:#606c81;--line:#e3e8f0}
 *{box-sizing:border-box}
-body{font:500 1rem/1.55 Jakarta,sans-serif;color:var(--ink);margin:0;background:white}
+@font-face{font-family:"DM Sans";src:url(vendor/dmsans.woff2) format("woff2");font-weight:100 900;font-display:swap}
+body{font:450 1rem/1.55 "DM Sans",Arial,sans-serif;color:var(--ink);margin:0;background:white}
 button,a,input,select{font:inherit;color:inherit}
 button,a,.sort,select{cursor:pointer}
 button,a{transition:.16s;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:.91rem;font-weight:650;text-decoration:none}
@@ -27,6 +28,7 @@ nav button.active:after{content:"";height:3px;border-radius:2px;background:curre
 .hero img{position:absolute;height:100%;width:53%;object-fit:cover;object-position:50% 54%;bottom:0;right:0;z-index:-1;mask-image:linear-gradient(to right,transparent,#000 22%)}
 .hero>div{padding:40px 4.3%;width:64%}
 h1,h2,h3,p{margin:0}
+h1,h2,h3,.brand,.item,.price,.stats b,.split strong{font-family:Jakarta,"DM Sans",sans-serif}
 h1{font-size:clamp(1.9rem,3.37vw,2.93rem);letter-spacing:-.054em;font-weight:800;line-height:1.2}
 .hero p{margin:10px 0 27px;color:#e1e7f0;font-size:1.06rem}
 #search{width:94%;display:flex;align-items:center;background:white;padding:7px 7px 7px 18px;gap:12px;border-radius:14px;box-shadow:0 4px 15px #27175c0c}

@@ -24,7 +24,7 @@ const app=src.slice(src.indexOf('const $ ='),src.indexOf('let state ='))+
   '\nfunction navigate(){section="";selectedMember="";dashboard()} dashboard();';
 const html=`<!doctype html><html lang="so"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
-<title>CampusConnect | Admin demo</title><style>${css.replace('url(vendor/jakarta.woff2)','url(data:font/woff2;base64,'+readFileSync('../market/static/vendor/jakarta.woff2').toString('base64')+')')}
+<title>CampusConnect | Admin demo</title><style>${css.replace(/url\(vendor\/(jakarta|dmsans)\.woff2\)/g,(_,font)=>'url(data:font/woff2;base64,'+readFileSync('../market/static/vendor/'+font+'.woff2').toString('base64')+')')}
 [data-act],[data-open],[data-visit],#browseMore{display:none!important}
 .demo{background:#101e3e;padding:22px 0;color:white}.demo b{font-size:1.4rem}.demo span{color:#ff84b3}
 .demo p{margin-top:9px}.demo small{display:block;color:#d7e2fa;margin-top:8px}
@@ -32,5 +32,5 @@ main{padding-bottom:60px}</style>
 <div class="demo"><div class="wrap"><b>Campus<span>Connect</span></b>
 <p>Tusaalaha maamulka · Xogta halkan ku jirta waa tijaabo. Waxba kama beddelayso website-kaaga.</p>
 <small>Dooro Accounts si aad u aragto dadka diiwaangashan. Guji Orders si aad u aragto iibka iyo iibsiga qofka. Top sellers iyo Top buyers waxay muujiyaan kala sarreynta.</small></div></div>
-<main class="wrap" lang="en"><section id="dash"></section></main><script>${read('vendor/icons.js')}\n${app}</script></html>`;
+<main class="wrap" id="market" lang="en"><section id="dash"></section></main><script>${read('vendor/icons.js')}\n${app}</script></html>`;
 writeFileSync('admin-demo.html',html);
