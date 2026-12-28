@@ -21,9 +21,9 @@ On Linux or macOS, create the environment with `python3 -m venv .venv` and repla
 ## Class walkthrough
 
 1. The public marketplace shows active listings without login. Try filtering by Textbooks, opening a product and looking through Shops. Sample shops and the nine example products are for classroom practice only.
-2. Choose Open a shop, register with a name, email and unique password, then enter a shop name and description. Each account can manage one shop. Use My shop to edit it or post a product with a pickup point, price and photo. For class use a fictional phone number such as +12025550123. Signed-in users can see this number.
-3. In a separate browser profile open that listing and request a purchase. Register or sign in and confirm. The seller sees the buyer's name and email under My shop, then Orders. Either person can cancel a pending request. Only the seller can complete it after payment and pickup. The app takes no payments and sends no email.
-4. The buyer's Dashboard and seller's My shop show separate histories. Only confirmed orders count toward totals. Mark as sold changes availability for offline sales without recording a buyer or revenue.
+2. Choose Open a shop, register with a name, email, WhatsApp number and unique password, then enter a shop name and description. Each account can manage one shop. Use My shop to edit it or post a product with a pickup point, price and photo. For class use a fictional phone number such as +12025550123. Signed-in users can see this number.
+3. In a separate browser profile open that listing and request a purchase. Register or sign in and confirm. The seller sees the buyer's name, email and WhatsApp number under My shop, then Orders. Either person can cancel a pending request. The seller selects Accept to confirm the reservation, then Complete after payment and pickup. The app takes no payments and sends no email.
+4. The buyer's Dashboard and seller's My shop show separate histories. Only completed orders count toward totals. Mark as sold changes availability for offline sales without recording a buyer or revenue.
 5. Use an existing Django superuser or run `.\.venv\Scripts\python.exe manage.py createsuperuser` once. Sign in at http://127.0.0.1:8000/admin/ and open http://127.0.0.1:8000/#admin in the same browser. Review Accounts, Shops, All orders, Listings, Top sellers and Top buyers. Switch between total value and number of items. Open Orders on an account to see its individual history. Suspended sellers' listings are hidden and their pending orders are cancelled.
 
 ## Updating a Windows Git checkout
@@ -32,9 +32,9 @@ Stop the development server with Ctrl+C, then run these commands in the CampusCo
 
 ```powershell
 git pull --ff-only origin main
-..venvScriptspython.exe manage.py migrate
-..venvScriptspython.exe manage.py seed
-..venvScriptspython.exe manage.py runserver
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py seed
+.\.venv\Scripts\python.exe manage.py runserver
 ```
 
 This repository runs Django with its own database. A separate hosted preview has its own accounts, listings and administrator. Changes in one database do not sync to the other.
@@ -54,3 +54,38 @@ Run `python manage.py test` in the activated environment for the Django test sui
 Push the project contents to your own GitHub repository with manage.py and render.yaml at its root. In Render, create a Blueprint from that repository. Review the free web service and free PostgreSQL database before applying. The build installs dependencies, collects static assets, migrates and loads sample listings. Render generates the session secret. Keep credentials and databases out of Git.
 
 This configuration is for coursework. Free Render PostgreSQL expires after 30 days. Keep a separate copy of important data. Check the current [Render limits](https://render.com/docs/free) and [Django guide](https://render.com/docs/deploy-django) before deploying. Any registered account can see the WhatsApp numbers on active listings. Registration does not verify student status.
+
+
+## WhatsApp and public links
+
+Open Account to add or change a WhatsApp number. Existing accounts can still sign in. The app requires a contact number for new registrations and when opening a shop, posting products or placing an order. Local Somali numbers beginning with 0 are converted to international format. Format validation cannot verify ownership. Only use your own number. Administrators can see registered contact information. Shop numbers are visible to signed-in users, and an order shares the buyer's number with the seller. Guest listings omit phone numbers.
+
+Chat on WhatsApp opens a message draft. Press Send in WhatsApp yourself. A chat does not reserve an item. Request purchase creates the reservation in CampusConnect. A changed price requires refresh and reconfirmation. After the seller accepts, complete the order only after pickup and payment.
+
+Use Copy public link under Account or in the admin dashboard. Copy shop link and Copy product link share direct links. The public URL never includes an admin key or session. The admin route checks the signed-in role on the server.
+
+## Hosted implementation
+
+The Django app above and the Worker implementation under `hosted/` use the same UI and separate databases. The Worker uses the existing D1 binding named DB. It does not use the Django development database. With Node 24 and the Python dependencies installed, run these commands from the repository root to test the Worker locally.
+
+```sh
+python hosted/render_home.py
+cd hosted
+node build.mjs
+node verify.mjs
+node scripts/validate-artifact.mjs
+```
+
+Run `npm run dev` from hosted for an ephemeral local SQLite preview. The build reads shared assets from market/static. Run the render command again after editing the Django template. Production hosting identifiers, account data and owner credentials are excluded. For an independent Worker instance, owner activation is disabled unless CAMPUS_OWNER_SHA256 is set at build time to a SHA-256 digest of a unique private owner key. Never commit a key or session. The Django administrator uses createsuperuser independently.
+
+For a read-only teaching example with fictional data, run `node admin-demo.mjs` from hosted and open admin-demo.html in a browser. No credentials are needed.
+
+## Shopping cart and receipts
+
+Open the market, choose a heart to save an item, or press Add to cart. The cart lives in browser storage. Sign in from checkout to transfer guest items and favourites to this account on the same device. Signed-in favourites and receipts are stored on the server. To share an item, choose Copy product link. Public product pages use /product/<id>/ and real available listings are included in /sitemap.xml.
+
+For a classroom example, add the Study Book Bundle ($25) and Wireless Headphones ($45). Increase the books to two, then remove the headphones. The total goes from $70 to $95 to $50. Choose Try checkout, register or sign in and create a practice receipt. Print or save it as a PDF. Find it again under Dashboard → Receipts.
+
+Each secondhand listing represents one item. A real cart can contain up to 50 different listings across shops. Checkout verifies current prices, active sellers and availability on the server and reserves the entire selection in a single operation. Each seller sees only their own orders. The receipt groups them for the buyer, shows their status and excludes cancelled lines from the total. It records an order, not proof of electronic payment. Practice receipts are separate and never counted as sales.
+
+To test the shared UI against a temporary Worker database, install the development dependency with npm install in hosted and run npm run test:ui. Use Node 24 or later. Run npm run build before npm test. See PHOTOS.md for photograph sources.

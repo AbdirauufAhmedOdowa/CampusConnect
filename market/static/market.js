@@ -2,7 +2,7 @@ const $ = selector => document.querySelector(selector);
 let state = JSON.parse($('#initial').textContent);
 const dialog = $('dialog');
 const panel = $('#panel');
-const pages={browse:'Latest listings',saved:'Saved items'};
+const pages={browse:'Latest listings',saved:'Favourites'};
 let page = 'browse', category = 'All items', timer;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
     ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -68,8 +68,70 @@ function prepareSamples(){
 }
 
 let viewed=null,section='',selectedMember='',sortBy='value';
+function phoneField(value=''){
+    return `<label>WhatsApp number<input class="form-control" type="tel" name="whatsapp" autocomplete="tel" inputmode="tel" required maxlength="32" placeholder="+252 61 XXX XXXX" value="${esc(value)}"></label>
+    <small>Include your country code. Somali numbers can start with 0. The admin and sellers you order from can see your number. If you open a shop, signed-in customers can also see it.</small>`;
+}
+function editPhone(resume){
+    openPanel(`<h2 id="dialogtitle">${state.whatsapp?'Update':'Add'} WhatsApp number</h2>
+        <form>${phoneField(state.whatsapp)}<button class="primary">Save number</button></form>`);
+    $('#panel form').onsubmit=async e=>{
+        e.preventDefault();
+        const button=e.target.querySelector('button');
+        button.disabled=true;
+        try{
+            await post('/account/profile/',new FormData(e.target));
+            await refresh();
+            go(page);
+            if(resume)resume();
+            notify('WhatsApp number saved');
+        }catch(error){report(error);button.disabled=false}
+    };
+}
+function whatsapp(number,message,label='WhatsApp'){
+    const digits=String(number||'').replace(/\D/g,'');
+    if(!/^[1-9][0-9]{7,14}$/.test(digits))return '';
+    return `<a class="whatsapp" href="https://wa.me/${digits}?text=${esc(encodeURIComponent(message))}" target="_blank" rel="noopener noreferrer">${icons['message-circle']}${esc(label)}</a>`;
+}
+function publicLink(fragment=''){
+    if(fragment.startsWith('product/'))return location.origin+'/'+fragment+'/';
+    return location.origin+'/'+(fragment?'#'+fragment:'');
+}
+async function copyLink(fragment=''){
+    const url=publicLink(fragment);
+    try{
+        await navigator.clipboard.writeText(url);
+        if(dialog.open){
+            const b=$('#panel [data-copy]');
+            if(b)b.textContent='Link copied';
+        }else notify('Link copied');
+    }catch{
+        openPanel(`<h2 id="dialogtitle">Share link</h2><input class="form-control" aria-label="Share link" readonly value="${esc(url)}">`);
+        $('#panel input').select();
+    }
+}
+function shareButton(fragment,label){
+    return `<button class="soft" data-copy="${esc(fragment)}">${esc(label)}</button>`;
+}
+document.addEventListener('click',event=>{
+    const b=event.target.closest('[data-copy]');
+    if(b)copyLink(b.dataset.copy);
+});
+function orderChat(r){
+    if(!r.whatsapp||r.status==='Cancelled')return '';
+    const text=`Hi ${r.buying?r.seller:r.buyer}, I'm contacting you about CampusConnect order #${r.id} for ${r.title} (${price(r)}).`;
+    return whatsapp(r.whatsapp,text+(r.pickup?' Pickup: '+r.pickup+'.':''),r.buying?'Chat with seller':'Chat with buyer');
+}
+function showProduct(id){
+    const item=itemById(id);
+    if(!item||!item.visible)return notify('This listing is no longer available.');
+    detail(item);
+}
+
+
 function header(){
     prepareSamples();
+    counters();
     const signed=!!state.user;
     $('#joinTab').hidden=signed;
     $('#account').innerHTML=icons['user-round']+(signed?'Account':'Sign in');
@@ -88,9 +150,9 @@ function go(next){
     if(!state.user && ['seller','admin','dashboard'].includes(next)){
         return auth('login',()=>go(next));
     }
-    if(next==='admin'&&!state.admin)next='dashboard';
-    if(next==='seller'&&!myShop())return editShop();
-    if(!['seller','dashboard','admin','shops','saved','browse'].includes(next)&&!next.startsWith('shop/'))next='browse';
+    if(next==='admin'&&!state.admin){notify('Use your administrator account to access this page.');next='dashboard'}
+    if(next==='seller'&&!myShop())return sell();
+    if(!['seller','dashboard','admin','shops','cart','saved','browse'].includes(next)&&!next.startsWith('shop/'))next='browse';
     viewed=next.startsWith('shop/')?lookup(next.slice(5)):null;
     if(!viewed&&next.startsWith('shop/'))next='shops';
     if(page!==next){section='';selectedMember=''}
@@ -98,7 +160,8 @@ function go(next){
     const isDash=['admin','seller','dashboard'].includes(next);
     $('#dash').hidden=!isDash;
     $('#directory').hidden=next!=='shops';
-    $('#shop').hidden=isDash||next==='shops';
+    $('#cart').hidden=next!=='cart';
+    $('#shop').hidden=isDash||next==='shops'||next==='cart';
     $('#hero').hidden=page!=='browse';
     $('#profile').hidden=!viewed;
     $('#categories').hidden=page!=='browse';
@@ -106,12 +169,16 @@ function go(next){
     $('#sort').value='new';
     category='All items';
     document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===(viewed?'shops':page)));
-    history.replaceState(null,'',page==='browse'?'/':'#'+page);
+    history.replaceState(null,'',page==='browse'?'/':'/#'+page);
+    if(next==='cart')return renderCart();
     if(isDash)return dashboard();
     if(page==='shops')return directory();
     if(viewed){
         $('#profile').innerHTML=`<button class="textlink" id="allShops">All shops</button>
-            <h1>${esc(viewed.name)}</h1>${viewed.categories?'<small>Sample shop</small>':''}<p>${esc(viewed.description)}</p>`;
+            <h1>${esc(viewed.name)}</h1>${viewed.categories?'<small>Sample shop</small>':''}<p>${esc(viewed.description)}</p>
+            <div class="buttons">${shareButton('shop/'+viewed.id,'Copy shop link')}
+            ${viewed.mine||viewed.categories?'':state.user?(!viewed.whatsapp?'<small>Contact the seller from a listing.</small>':whatsapp(viewed.whatsapp,'Hi '+viewed.name+', I found your shop on CampusConnect.','Chat on WhatsApp')):'<button id="shopChat" class="whatsapp">Chat on WhatsApp</button>'}</div>`;
+        if($('#shopChat'))$('#shopChat').onclick=()=>auth('login',()=>go(page));
         $('#allShops').onclick=()=>go('shops');
     }
     render();
@@ -125,11 +192,11 @@ function directory(){
         const q=$('#findShop').value.toLowerCase().trim();
         $('.shopcards').innerHTML=shops.filter(s=>(s.name+' '+s.description).toLowerCase().includes(q)).map(s=>{
             const entries=state.items.filter(i=>i.visible&&i.shopId===s.id);
-            return `<button class="storecard" data-store="${s.id}"><span class="avatar">${icons.store}</span>
+            return `<a href="#shop/${s.id}" class="storecard" data-store="${s.id}"><span class="avatar">${icons.store}</span>
               <strong>${esc(s.name)}</strong><small>${s.categories?'Sample shop · ':''}${entries.length} listing${entries.length===1?'':'s'}</small>
-              <p>${esc(s.description)}</p><div class="strip">${entries.slice(0,3).map(i=>`<img ${picture(i)} alt="${esc(i.title)}">`).join('')}</div></button>`;
+              <p>${esc(s.description)}</p><div class="strip">${entries.slice(0,3).map(i=>`<img ${picture(i)} alt="${esc(i.title)}">`).join('')}</div></a>`;
         }).join('')||`<div class="empty">${q?'No matching shops.':'Be the first to open a shop on campus.'}</div>`;
-        document.querySelectorAll('[data-store]').forEach(b=>b.onclick=()=>go('shop/'+b.dataset.store));
+        document.querySelectorAll('[data-store]').forEach(b=>b.onclick=e=>{e.preventDefault();go('shop/'+b.dataset.store)});
         loadPhotos();
     }
     $('#findShop').oninput=draw;
@@ -141,9 +208,11 @@ async function navigate(target){
 function sell(){
     if(!state.user)return auth('register',sell);
     if(myShop())return navigate('seller');
+    if(!state.whatsapp)return editPhone(editShop);
     editShop();
 }
 function editShop(){
+    if(!state.whatsapp)return editPhone(editShop);
     const s=myShop();
     openPanel(`<h2 id="dialogtitle">${s?'Edit shop':'Open a shop'}</h2>
       <p>Students will see your shop name and description on the marketplace.</p>
@@ -180,6 +249,7 @@ async function loadPhotos() {
     }
 }
 function render() {
+    counters();
     const q = $('#query').value.trim().toLowerCase();
     let items = state.items.filter(item => {
         if (!item.visible || (viewed && viewed.id!==item.shopId)) return false;
@@ -203,8 +273,9 @@ function render() {
                 <button class="save ${item.saved?'chosen':''}" data-save="${item.id}" aria-label="${item.saved?'Unsave':'Save'} ${esc(item.title)}" aria-pressed="${item.saved}">${icons.heart}</button>
                 <span class="tag">${item.sold?'Sold':item.locked?'Reserved':esc(item.condition)}</span>
             </div>
-            <div class="line"><button class="item" data-id="${item.id}">${esc(item.title)}</button><span class="price">${price(item)}</span></div>
+            <div class="line"><a href="/product/${item.id}/" class="item" data-id="${item.id}">${esc(item.title)}</a></div>
             <div class="meta">${icons['map-pin']}${esc(item.pickup)} <time>· ${item.sample?'Sample':age(item.date)}</time></div>
+            <div class="purchase"><span class="price">${price(item)}</span>${cartButton(item)}</div>
         </article>`).join('');
     loadPhotos();
     if (!items.length) {
@@ -214,33 +285,35 @@ function render() {
         $('#reset').onclick = () => go('browse');
     }
 }
+dialog.addEventListener('close',()=>{
+    if(location.pathname.startsWith('/product/')&&!dialog.open)
+        history.replaceState(null,'',page==='browse'?'/':'/#'+page);
+});
 function detail(item) {
+    if(item.visible)history.replaceState(null,'','/product/'+item.id+'/');
     let controls;
     if (item.mine) controls = `<div class="buttons">
         ${item.locked?'<button class="soft" id="orders">View orders</button>':'<button class="soft" id="edit">Edit</button><button class="soft" id="sold">'+(item.sold?'Relist':'Mark as sold')+'</button>'}
         <button class="soft" id="delete">Delete</button></div>`;
-    else if (item.sample) controls = '<small>Sample item · Try a practice purchase without sending money.</small><button id="practice" class="primary">Try demo purchase</button>';
+    else if (item.sample) controls = '<small>Sample item · Try a practice purchase without sending money.</small>';
     else controls = `${item.locked || item.sold?'<p>Unavailable for new orders</p>':'<button class="primary" id="buy">Request purchase</button>'}
-        ${item.whatsapp?'<a class="soft mt-3" target="_blank" rel="noopener noreferrer" href="https://wa.me/'+item.whatsapp.replace(/\D/g,'')+'?text='+encodeURIComponent('Hi, is '+item.title+' still available on CampusConnect?')+'">Contact on WhatsApp</a>':''}`;
+        ${state.user?whatsapp(item.whatsapp,'Hi '+item.seller+', I would like to buy '+item.title+' for '+price(item)+'. Is it available? '+publicLink('product/'+item.id),'Chat on WhatsApp'):'<button class="whatsapp" id="startChat">'+icons['message-circle']+'Chat on WhatsApp</button>'}
+        <small>Request a purchase to reserve the item. Chat alone does not place an order.</small>`;
     openPanel(`<img ${picture(item)} alt="${esc(item.title)}"><h2 id="dialogtitle">${esc(item.title)}</h2>
         <div class="line"><span class="price">${price(item)}</span><span class="tag">${esc(item.category)} · ${item.sold?'Sold':item.locked?'Reserved':esc(item.condition)}</span></div>
         <p>${esc(item.description)}</p>
         <p class="meta">${icons['map-pin']} Pickup at ${esc(item.pickup)}</p>
-        <p class="meta">${icons.store} ${item.shopId?' <button class="textlink" id="storeLink">'+esc(item.seller)+'</button>':esc(item.seller)}</p>${controls}`);
+        <p class="meta">${icons.store} ${item.shopId?' <button class="textlink" id="storeLink">'+esc(item.seller)+'</button>':esc(item.seller)}</p><div class="detailcart">${cartButton(item)}</div>${controls}
+        ${item.visible?'<div class="buttons">'+shareButton('product/'+item.id,'Copy product link')+'</div>':''}`);
+    if($('#startChat'))$('#startChat').onclick=()=>auth('login',()=>showProduct(item.id));
     loadPhotos();
     if ($('#storeLink'))$('#storeLink').onclick=()=>go('shop/'+item.shopId);
-    if ($('#practice')) $('#practice').onclick=()=>{
-        if(!state.user)return auth('register',()=>{const current=itemById(item.id);if(current)detail(current)});
-        const rows=practiceRows();
-        if(!rows.some(x=>x.title===item.title)) rows.unshift({title:item.title,price:item.price,date:new Date().toISOString(),buyer:'Demo buyer',seller:'Demo seller',status:'Completed'});
-        localStorage.setItem('cc_practice',JSON.stringify(rows));
-        dialog.close();go('dashboard');section='Examples';dashboard();
-    };
     if ($('#buy')) $('#buy').onclick=()=>{
         function request(){
+            if(!state.whatsapp)return editPhone(request);
             const current=itemById(item.id);
             if(!current||current.locked||current.sold||current.mine)return notify('This product is no longer available to buy.');
-            confirmAction('Request purchase?',current.title+' · '+price(current)+'. The seller will see your name and email. Arrange payment and pickup with the seller. No money is charged here.','Confirm request','/items/'+item.id+'/buy/','dashboard');
+            confirmAction('Request purchase?',current.title+' · '+price(current)+'. The seller will see your name, email and WhatsApp number. Arrange payment and pickup with the seller. No money is charged here.','Confirm request','/items/'+item.id+'/buy/','dashboard',current.price);
         }
         if(!state.user)return auth('register',request);
         request();
@@ -302,6 +375,7 @@ function bindForm(url, destination) {
     };
 }
 function editor(item={}) {
+    if(state.user&&!state.whatsapp)return editPhone(()=>editor(item));
     if (!state.user) return auth('login',sell);
     const options = (values,selected) => values.map(x=>`<option ${selected===x?'selected':''}>${esc(x)}</option>`).join('');
     openPanel(`<h2 id="dialogtitle">${item.id?'Edit listing':'Sell an item'}</h2>
@@ -312,8 +386,7 @@ function editor(item={}) {
         <label>Category<select class="form-select" name="category">${options(state.categories,item.category)}</select></label>
         <label>Pickup location<input class="form-control" name="pickup" placeholder="e.g. University Library" required maxlength="60" value="${esc(item.pickup)}"></label>
         <label>Description<textarea name="description" class="form-control" required maxlength="1000" rows="2">${esc(item.description)}</textarea></label>
-        <label>WhatsApp number<input name="whatsapp" class="form-control" type="tel" required placeholder="+252…" pattern="[+]?[1-9][0-9]{7,14}" value="${esc(item.whatsapp)}"></label>
-        <small>Include the country code. Signed-in buyers can see this number.</small>
+        <small>Signed-in customers can contact you at ${esc(state.whatsapp)}. Change your number under Account.</small>
         <label>Photo ${item.id?'(leave blank to keep)':'(up to 5 MB)'}<input class="form-control" type="file" name="image" accept="image/jpeg,image/png,image/webp" ${item.id?'':'required'}></label>
         <button class="primary">${item.id?'Save changes':'Post listing'}</button></form>`);
     bindForm(item.id?'/items/'+item.id+'/edit/':'/items/new/','seller');
@@ -342,6 +415,7 @@ function auth(mode='login',resume){
         <form>
         ${signup?'<label>Full name<input class="form-control" name="name" autocomplete="name" minlength="2" maxlength="60" required placeholder="Your name"></label>':''}
         <label>Email address<input type="email" class="form-control" name="email" autocomplete="email" maxlength="150" required placeholder="you@example.com"></label>
+        ${signup?phoneField():''}
         <label for="ccPassword">Password</label>
         <div class="pw"><input class="form-control" id="ccPassword" aria-label="Password" name="${signup?'password1':'password'}" autocomplete="${signup?'new':'current'}-password" type="password" required maxlength="128" placeholder="${signup?'At least 8 characters':'Enter your password'}" ${signup?'minlength="8"':''}>
         <button type="button" id="reveal">Show</button></div>
@@ -364,6 +438,7 @@ function auth(mode='login',resume){
             await post('/account/'+mode+'/',new FormData(event.target));
             await refresh();
             if(!state.user)throw Error('Your session could not be started. Allow site storage and try again.');
+            await mergeGuest();
             dialog.close();
             header();
             go(resume?page:state.admin?'admin':myShop()?'seller':'dashboard');
@@ -377,18 +452,33 @@ function practiceRows(){
     const rows=JSON.parse(localStorage.getItem('cc_practice')||'null');
     return rows||[['Scientific Calculator',12,'Student A','Student B'],['Canvas Backpack',18,'Student C','Student D'],['Wireless Headphones',45,'Student E','Student F']].map(([title,price,buyer,seller],i)=>({title,price,buyer,seller,status:'Completed',date:new Date(Date.now()-(i+1)*86400000).toISOString()}));
 }
-function confirmAction(title, text, label, url, destination){
+function confirmAction(title, text, label, url, destination,expectedPrice){
     openPanel(`<h2 id="dialogtitle">${esc(title)}</h2><p>${esc(text)}</p>
         <button class="primary" id="proceed">${esc(label)}</button><button class="switch" id="cancel">Go back</button>`);
     $('#cancel').onclick=()=>dialog.close();
     $('#proceed').onclick=async event=>{
         const btn=event.currentTarget;btn.disabled=true;
         try {
-            await post(url);
+            const form=new FormData();
+            if(expectedPrice!==undefined)form.set('price',expectedPrice);
+            await post(url,form);
             await refresh();
             dialog.close();
             if(destination==='dashboard'&&url.endsWith('/buy/'))section='My orders';
             go(destination);
+            if(url.endsWith('/buy/')){
+                const order=state.deals.find(d=>d.buying&&d.status==='Pending'&&d.listing===Number(url.split('/')[2]));
+                if(order){
+                    openPanel(`<h2 id="dialogtitle">Request sent</h2><p>Order #${order.id} · ${esc(order.title)} · ${price(order)}</p>
+                    <p>Your item is reserved. Arrange payment and pickup at ${esc(order.pickup)} with the seller. No payment has been taken.</p>
+                    ${orderChat(order)}<button id="doneOrder" class="switch">View my orders</button>`);
+                    adjust(order.listing,0);
+                    $('#doneOrder').insertAdjacentHTML('beforebegin','<button class="primary" id="orderSlip">View receipt</button>');
+                    $('#orderSlip').onclick=()=>showReceipt('order-'+order.id);
+                    $('#doneOrder').onclick=()=>dialog.close();
+                    return;
+                }
+            }
             notify('Updated successfully');
         }catch(e){report(e);btn.disabled=false}
     };
@@ -406,23 +496,25 @@ function dashboard(){
        ['user-round','Accounts',state.members.length],['store','Open shops',shops.filter(s=>s.active).length],
        ['package','Completed sales',completed.length],['check','Sales value',usd(value(completed))]
     ]:seller?[
-       ['package','Active listings',entries.filter(i=>i.visible&&!i.locked).length],['arrow-down-up','Pending orders',pending],
+       ['package','Active listings',entries.filter(i=>i.visible&&!i.locked).length],['arrow-down-up','Open orders',pending],
        ['check','Items sold',completed.length],['store','Sales value',usd(value(completed))]
     ]:[
-       ['heart','Saved items',state.items.filter(i=>i.saved&&i.visible).length],['package','Pending orders',pending],
+       ['heart','Saved items',state.items.filter(i=>i.saved&&i.visible).length],['package','Open orders',pending],
        ['check','Items bought',completed.length],['store','Total spent',usd(value(completed))]
     ];
-    const tabs=admin?['Top sellers','Shops','Accounts','Top buyers','All orders','Listings','Examples']:seller?['Orders','Products','Sales']:['My orders','Purchases','Examples'];
+    const tabs=admin?['Top sellers','Shops','Accounts','Top buyers','All orders','Listings','Examples']:seller?['Orders','Products','Sales']:['My orders','Purchases','Receipts','Examples'];
     if(!tabs.includes(section))section=tabs[0];
     const heading=admin?'Admin dashboard':seller?store.name:'Hi, '+state.user;
     const sub=admin?'Marketplace overview':seller?'Seller dashboard':state.email||'Buyer dashboard';
     $('#dash').innerHTML=`<div class="topline"><div><p class="kicker">${esc(sub)}</p><h1>${esc(heading)}</h1></div>
        <div class="tools"><button class="soft" id="reload">Refresh</button>
        ${seller?'<button class="soft" id="editStore">Edit shop</button><button class="soft" id="visit">View shop</button><button class="primary" id="product">Add product</button>':
-       admin?'':'<button class="primary" id="manage">'+(store?'Manage shop':'Open a shop')+'</button>'}</div></div>
+       admin?shareButton('','Copy public link'):'<button class="primary" id="manage">'+(store?'Manage shop':'Open a shop')+'</button>'}</div></div>
+       ${!state.whatsapp?'<div class="promptPhone">Add a WhatsApp number to trade on CampusConnect. <button id="addPhone" class="textlink">Add number</button></div>':''}
        <div class="stats">${stats.map(([icon,label,n])=>`<div><span>${icons[icon]}${label}</span><b>${n}</b></div>`).join('')}</div>
        <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" class="${section===t?'on':''}">${t}${['Orders','My orders','All orders'].includes(t)&&pending?' ('+pending+')':''}</button>`).join('')}</div>
        <div id="dataTable"></div>`;
+    if($('#addPhone'))$('#addPhone').onclick=()=>editPhone();
     $('#reload').onclick=()=>navigate(page);
     if(seller){
         $('#editStore').onclick=editShop;
@@ -431,6 +523,7 @@ function dashboard(){
     }
     if($('#manage'))$('#manage').onclick=sell;
     document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{section=b.dataset.tab;selectedMember='';dashboard()});
+    if(section==='Receipts')return receiptList();
     const examples=section==='Examples', buyers=section==='Top buyers', ranked=buyers||section==='Top sellers';
     const users=section==='Accounts',stores=section==='Shops',products=['Products','Listings'].includes(section);
     const people=new Map(state.members.map(m=>[String(m.id),m]));
@@ -468,11 +561,13 @@ function dashboard(){
             more=usd(r.value);info=buyers?'Spent':'Sales value';
             badge=tag(r.count+(buyers?' bought':' sold'),'good');
             actions=historyBtn(r.id);
+            if(r.active&&!r.admin)actions+=whatsapp(r.whatsapp,'Hi '+r.name+', this is CampusConnect support.');
         }else if(users){
-            title=r.name;caption=r.email||'No email';
+            title=r.name;caption=(r.email||'No email')+' · '+(r.whatsapp||'No WhatsApp yet');
             more=r.admin?'Administrator':r.shop?'Seller':'Buyer';
             info='Joined '+when(r.date);badge=tag(r.active?'Active':'Suspended',r.active?'good':'');
             actions=historyBtn(r.id);
+            if(r.active&&!r.admin)actions+=whatsapp(r.whatsapp,'Hi '+r.name+', this is CampusConnect support.');
             if(!r.admin)actions+=button(r.active?'Suspend':'Restore','/members/'+r.id+'/toggle/',(r.active?'Suspend ':'Restore ')+r.email+(r.active?'? Pending orders will be cancelled.':'?'));
         }else if(stores){
             title=r.shop.name;caption=r.name+' · '+r.email;
@@ -488,13 +583,16 @@ function dashboard(){
             title=r.title;
             caption=admin||examples?'Buyer: '+r.buyer+' · Seller: '+r.seller:r.buying?'From '+r.seller:'Buyer: '+r.buyer;
             if(r.contact)caption+=' · '+r.contact;
-            more=price(r);info=when(r.date);
-            badge=tag(r.status,r.status==='Completed'?'good':r.status==='Pending'?'pending':'');
+            if(!examples&&r.pickup)caption+=' · Pickup: '+r.pickup;
+            more=price(r);info=when(r.date)+(examples?'':' · #'+r.id);
+            badge=tag(r.status==='Pending'&&r.accepted?'Accepted':r.status,r.status==='Completed'?'good':r.status==='Pending'?'pending':'');
             if(!examples&&r.status==='Pending'){
-                if(r.selling)actions+=button('Complete','/deals/'+r.id+'/complete/','Confirm that you received '+price(r)+' and handed over '+r.title+'? No payment is collected here.');
+                if(r.selling&&!r.accepted)actions+=button('Accept','/deals/'+r.id+'/accept/','Accept this order for '+r.title+'? The item stays reserved until pickup or cancellation.');
+                if(r.selling&&r.accepted)actions+=button('Complete','/deals/'+r.id+'/complete/','Confirm that you received '+price(r)+' and handed over '+r.title+'? No payment is collected here.');
                 actions+=button('Cancel','/deals/'+r.id+'/cancel/','Cancel the order for '+r.title+'?');
                 if(itemById(r.listing))actions+=`<button class="textlink" data-open="${r.listing}">View</button>`;
             }
+            if(!examples)actions+=orderChat(r);
             if(!actions)actions=examples?'Practice':'Order #'+r.id;
         }
         return `<div class="record"><div><strong>${esc(title)}</strong><small>${esc(caption)}</small></div><div><strong>${esc(more)}</strong><small>${esc(info)}</small></div>${badge}<div class="tools">${actions}</div></div>`;
@@ -528,13 +626,19 @@ function dashboard(){
         document.querySelectorAll('[data-visit]').forEach(b=>b.onclick=()=>go('shop/'+b.dataset.visit));
     }
     draw(rows);
-    if(search)$('#filterUser').oninput=e=>draw(rows.filter(r=>[r.name,r.email,r.shop?.name,r.seller,r.buyer,r.title,r.contact,r.category,r.status].join(' ').toLowerCase().includes(e.target.value.toLowerCase().trim())));
+    if(search)$('#filterUser').oninput=e=>draw(rows.filter(r=>[r.name,r.email,r.whatsapp,r.shop?.name,r.seller,r.buyer,r.title,r.contact,r.category,r.status].join(' ').toLowerCase().includes(e.target.value.toLowerCase().trim())));
 }
 function accountPanel(){
     openPanel(`<h2 id="dialogtitle">${esc(state.user)}</h2><p>${esc(state.email)}</p>
+       <p>WhatsApp · ${esc(state.whatsapp||'Not added')}</p>
+       <div class="buttons"><button class="soft" id="phone">${state.whatsapp?'Update':'Add'} number</button>
+       ${shareButton('','Copy public link')}</div>
+       <div class="buttons">${state.admin?'<button class="primary" id="manageSite">Admin dashboard</button>':''}
        ${state.admin&&!state.hosted?'<a href="/admin/" class="soft">Django admin</a>':''}
-       <button id="out" class="soft">${icons['log-out']} Sign out</button>
+       <button id="out" class="soft">${icons['log-out']} Sign out</button></div>
        ${state.canClaim?'<button class="switch" id="claim">Activate admin access</button>':''}`);
+    $('#phone').onclick=()=>editPhone();
+    if($('#manageSite'))$('#manageSite').onclick=()=>navigate('admin');
     $('#out').onclick=async()=>{
         try {await post('/account/logout/');sessionStorage.removeItem('cc_session');location.replace('/')}catch(e){report(e)}
     };
@@ -551,8 +655,8 @@ async function start(){
     $('#categories').innerHTML = ['All items',...state.categories].map((c,i)=>
         `<button data-category="${esc(c)}">${icons[symbols[i]]}${esc(c)}</button>`).join('');
     document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{category=b.dataset.category;render()});
-    document.querySelectorAll('[data-page]').forEach(b=>b.onclick=async()=>{
-        await navigate(b.dataset.page)
+    document.querySelectorAll('[data-page]').forEach(b=>b.onclick=async e=>{
+        e.preventDefault();await navigate(b.dataset.page)
     });
     $('#search').onsubmit = event => { event.preventDefault(); render(); $('#title').scrollIntoView({block:'nearest'}); };
     $('#query').oninput = render;
@@ -560,15 +664,24 @@ async function start(){
     $('#sell').onclick = sell;
     $('#account').onclick = ()=>state.user?accountPanel():auth();
     $('#grid').onclick = event => {
-        const button = event.target.closest('button');
+        const button = event.target.closest('button,a');
         if (!button) return;
-        if (button.dataset.id) detail(itemById(button.dataset.id));
+        if (button.dataset.id){event.preventDefault();detail(itemById(button.dataset.id))}
         if (button.dataset.save) change(itemById(button.dataset.save),'save');
     };
     if(state.hosted&&sessionStorage.getItem('cc_session')){
         try{await refresh()}catch(e){report(e)}
     }
-    const initial=location.hash.slice(1);
+    window.addEventListener('hashchange',()=>{
+        const target=location.hash.slice(1);
+        if(/^product\/[0-9]+$/.test(target)){go('browse');showProduct(target.slice(8))}
+        else go(target||'browse');
+    });
+    const initial=location.hash.slice(1)||location.pathname.slice(1).replace(/\/$/,'');
+    if(/^product\/[0-9]+$/.test(initial)){
+        go('browse');
+        return showProduct(initial.slice(8));
+    }
     if(['signup','signin'].includes(initial)&&!state.user){
         go('browse');
         return auth(initial==='signup'?'register':'login');
@@ -576,4 +689,157 @@ async function start(){
     if(!state.user&&['dashboard','seller','admin'].includes(initial))go('browse');
     go(initial||'browse');
 }
+
+// A cart survives refreshes on this device. Never store trusted prices here.
+const cartKey=()=> 'cc_bag_'+(state.email||(state.user?'user-'+state.user:'guest'));
+const bag=()=>JSON.parse(localStorage.getItem(cartKey())||'{}');
+const money=cents=>'$'+(cents/100).toFixed(2);
+const cents=r=>Math.round(Number(r.price)*100)*(r.qty||1);
+const total=rows=>rows.reduce((sum,r)=>sum+(r.status==='Cancelled'?0:cents(r)),0);
+const available=i=>i?.visible&&!i.mine&&!i.locked&&!i.sold;
+function counters(){
+    $('#cartCount').textContent=Object.values(bag()).reduce((a,b)=>a+b,0);
+    const n=state.items.filter(i=>i.visible&&i.saved).length;
+    $('#favCount').textContent=n||'';
+}
+async function mergeGuest(){
+    const guest=JSON.parse(localStorage.getItem('cc_bag_guest')||'{}');
+    const cart=bag();
+    for(const [id,n] of Object.entries(guest)){
+        if(available(itemById(id)))cart[id]=Math.max(cart[id]||0,n);
+    }
+    localStorage.setItem(cartKey(),JSON.stringify(cart));
+    localStorage.removeItem('cc_bag_guest');
+    const failed=[];
+    for(const id of JSON.parse(localStorage.getItem('cc_saved')||'[]')){
+        const item=itemById(id);
+        if(!item?.visible||item.saved)continue;
+        try{await post('/items/'+id+'/save/');item.saved=true}catch{failed.push(id)}
+    }
+    localStorage.setItem('cc_saved',JSON.stringify(failed));
+}
+function cartButton(i){
+    if(!available(i))return '';
+    const inBag=!!bag()[i.id];
+    return `<button data-add="${i.id}" aria-label="${inBag?'View cart':'Add to cart'} · ${esc(i.title)}">${inBag?'View cart':'+ Add to cart'}</button>`;
+}
+function adjust(id,qty){
+    const cart=bag();
+    if(!qty)delete cart[id];
+    else{
+        const item=itemById(id);
+        if(!available(item))return notify('Item unavailable');
+        if(!cart[id]&&Object.keys(cart).length>=50)return notify('Check out your first 50 products before adding more.');
+        cart[id]=Math.min(item.sample?20:1,qty);
+    }
+    localStorage.setItem(cartKey(),JSON.stringify(cart));
+    counters();
+    if(page==='cart')renderCart();
+    else if(!$('#shop').hidden)render();
+}
+function cartRows(){
+    return Object.entries(bag()).map(([id,qty])=>({id:Number(id),qty,...itemById(id)}));
+}
+function renderCart(){
+    const rows=cartRows();
+    const groups=[false,true].map(demo=>{
+        const list=rows.filter(i=>available(i)&&!!i.sample===demo);
+        if(!list.length)return '';
+        return `<div class="checkoutBox"><h2>${demo?'Practice checkout':'Order summary'}</h2>
+            <p>${demo?'Sample items only. No payment or seller request.':'Pay each seller in person at pickup. No platform fees.'}</p>
+            <div class="split"><span>${list.reduce((s,r)=>s+r.qty,0)} item(s)</span><b>${money(total(list))}</b></div>
+            <button class="primary" data-checkout="${demo?'practice':'live'}">${demo?'Try checkout':'Checkout'}</button></div>`;
+    }).join('');
+    $('#cart').innerHTML=`<div class="topline"><h1>Shopping cart</h1><button id="more">Continue shopping</button></div>`+
+        (!rows.length?'<div class="empty"><h2>Your cart is empty</h2><p>Add a product from the marketplace to get started.</p></div>':
+        `<div class="basket"><div>${rows.map(i=>`<div class="basketLine">
+        ${i.image?`<img ${picture(i)} alt="">`:''}
+        <div><strong>${esc(i.title||'Unavailable listing')}</strong>
+        <p>${available(i)?esc(i.seller)+' · '+esc(i.pickup):'Unavailable · excluded from total'}</p>
+        ${available(i)?`<div class="stepper">${i.sample?`<button aria-label="Decrease quantity" data-qty="${i.qty-1}" data-line="${i.id}">−</button>${i.qty}<button aria-label="Increase quantity" data-qty="${i.qty+1}" data-line="${i.id}" ${i.qty>=20?'disabled':''}>+</button>`:'1 unique item'} × ${price(i)}</div>`:''}</div>
+        <div>${available(i)?`<b>${money(cents(i))}</b>`:''}<button data-line="${i.id}" data-qty="0">Remove</button></div>
+        </div>`).join('')}</div>
+        <aside><div class="split"><strong>Cart total</strong><strong id="cartTotal">${money(total(rows.filter(available)))}</strong></div>${groups}</aside></div>`);
+    $('#more').onclick=()=>navigate('browse');
+    loadPhotos();
+}
+function review(mode){
+    if(!state.user)return auth('register',()=>review(mode));
+    if(!state.whatsapp)return editPhone(()=>review(mode));
+    const demo=mode==='practice';
+    const rows=cartRows().filter(r=>available(r)&&!!r.sample===demo);
+    if(!rows.length)return notify('Please check availability in your cart.');
+    openPanel(`<h2 id="dialogtitle">${demo?'Practice checkout':'Review your order'}</h2>
+        ${rows.map(r=>`<div class="slipLine"><div>${r.qty} × ${esc(r.title)}<small>${esc(r.pickup)}</small></div><b>${money(cents(r))}</b></div>`).join('')}
+        <div class="split"><b>Total · USD</b><strong>${money(total(rows))}</strong></div>
+        <p>${demo?'These samples are for practice. No payment or order will be sent.':'Your name, email and WhatsApp will be shared with the respective sellers. Confirm pickup on WhatsApp and pay in person.'}</p>
+        <button id="place" class="primary">${demo?'Create practice receipt':'Place order'}</button><button id="backCart" class="switch">Back to cart</button>`);
+    $('#backCart').onclick=()=>dialog.close();
+    $('#place').onclick=async e=>{
+        const btn=e.currentTarget;btn.disabled=true;
+        const form=new FormData();
+        form.set('mode',mode);
+        form.set('lines',JSON.stringify(rows.map(({id,price,qty})=>({id,price,qty}))));
+        try{
+            const result=await post('/checkout/',form);
+            const cart=bag();
+            rows.forEach(r=>delete cart[r.id]);
+            localStorage.setItem(cartKey(),JSON.stringify(cart));
+            await refresh();
+            go('dashboard');section='Receipts';dashboard();
+            showReceipt(result.receipt);
+        }catch(error){
+            dialog.close();
+            try{await refresh()}catch{}
+            go('cart');notify(error.message+' Check Dashboard → Receipts before retrying.');
+        }
+    };
+}
+function receipts(){
+    const groups=new Map();
+    for(const d of state.deals.filter(r=>r.buying)){
+        const code=d.receipt||'order-'+d.id;
+        if(!groups.has(code))groups.set(code,{code,date:d.date,lines:[]});
+        groups.get(code).lines.push(d);
+    }
+    return [...groups.values(),...(state.practice||[]).map(r=>({...r,demo:true}))].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));
+}
+function receiptList(){
+    $('#dataTable').innerHTML=receipts().map(r=>`<div class="slipLine">
+        <div><strong>${r.demo?'Practice':'Order'} #${esc(r.code.slice(0,10))}</strong>
+        <p>${when(r.date)} · ${esc(r.lines.map(i=>i.title).join(', '))}</p></div>
+        <b>${money(total(r.lines))}</b><button data-receipt="${esc(r.code)}">View receipt</button></div>`).join('')||'<p>Receipts will appear here after checkout.</p>';
+}
+function showReceipt(code){
+    const r=receipts().find(r=>r.code===code);
+    if(!r)return notify('Refresh your dashboard to see this receipt.');
+    const unpaid=r.lines.filter(i=>i.status==='Pending');
+    openPanel(`<div id="slip"><strong>CampusConnect · Mogadishu</strong>
+        <h2 id="dialogtitle">${r.demo?'Practice receipt':'Order receipt'}</h2>
+        <p>#${esc(code.slice(0,10))} · ${when(r.date)}<br>${esc(state.user)}</p>
+        ${r.lines.map(i=>`<div class="slipLine"><div>${i.qty||1} × ${esc(i.title)}<small>${i.id?'#'+i.id+' · '+esc(i.seller)+' · ':''}${esc(i.pickup)}</small>
+        <small>${r.demo?'Sample':i.status==='Pending'&&i.accepted?'Accepted':esc(i.status)}</small></div>
+        <b>${money(total([i]))}</b></div>`).join('')}
+        <div class="split"><b>Total · USD</b><strong>${money(total(r.lines))}</strong></div>
+        <p>${r.demo?'DEMO · No payment or real purchase.':'Open orders: '+money(total(unpaid))+'. Payment is arranged directly with sellers. This receipt confirms the order only.'}</p></div>
+        <button class="primary" id="printSlip">Print / Save PDF</button>
+        ${unpaid.map(i=>orderChat(i).replace('Chat with seller','Chat about #'+i.id)).join('')}
+        <button class="switch" id="doneSlip">Done</button>`);
+    $('#printSlip').onclick=()=>window.print();
+    $('#doneSlip').onclick=()=>dialog.close();
+}
+document.addEventListener('click',event=>{
+    const b=event.target.closest('button');
+    if(!b)return;
+    const {add,line,qty,checkout,receipt}=b.dataset;
+    if(add){
+        if(bag()[add])return navigate('cart');
+        adjust(Number(add),1);
+        if(dialog.open)dialog.close();
+        notify('Added to cart');
+    }
+    if(line)adjust(Number(line),Number(qty));
+    if(checkout)review(checkout);
+    if(receipt)showReceipt(receipt);
+});
 start();

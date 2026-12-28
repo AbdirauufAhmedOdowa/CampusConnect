@@ -32,6 +32,9 @@ class Listing(models.Model):
 
 
 class Deal(models.Model):
+    receipt = models.CharField(max_length=32, blank=True, default="")
+    accepted = models.BooleanField(default=False)
+    pickup = models.CharField(max_length=60, blank=True)
     listing = models.ForeignKey(Listing, on_delete=models.SET_NULL, null=True)
     buyer = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="purchases", on_delete=models.CASCADE)
     seller = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="sales", on_delete=models.CASCADE)
@@ -60,3 +63,20 @@ class Shop(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class Contact(models.Model):
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="contact")
+    whatsapp = models.CharField(max_length=16, validators=[
+        RegexValidator(r"^\+[1-9][0-9]{7,14}$", "Use an international phone number.")
+    ])
+
+    def __str__(self):
+        return self.user.get_username()
+
+
+class PracticeReceipt(models.Model):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    code = models.CharField(max_length=32, unique=True)
+    date = models.DateTimeField(auto_now_add=True)
+    lines = models.JSONField()

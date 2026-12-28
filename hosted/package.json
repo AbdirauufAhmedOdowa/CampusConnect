@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node build.mjs && node preview.mjs",
+    "build": "node build.mjs",
+    "test": "node verify.mjs",
+    "test:ui": "node build.mjs && node test-ui.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
+  }
+}

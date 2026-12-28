@@ -8,3 +8,8 @@ staticfiles/
 .DS_Store
 .idea/
 .vscode/
+hosted/dist/
+hosted/.openai/
+hosted/claim.sha256
+hosted/node_modules/
+hosted/admin-demo.html

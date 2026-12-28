@@ -5,7 +5,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, Client, override_settings
 from PIL import Image
-from .models import Listing
+from .models import Listing, Contact
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -13,6 +13,8 @@ class MarketTests(TestCase):
     def setUp(self):
         self.seller = User.objects.create_user("seller", password="seller-test")
         self.buyer = User.objects.create_user("buyer", password="buyer-test")
+        Contact.objects.create(user=self.seller,whatsapp="+12025550123")
+        Contact.objects.create(user=self.buyer,whatsapp="+12025550124")
         self.client.force_login(self.seller)
         self.client.post("/shop/", {"name": "Book Corner"})
         self.fields = dict(title="Notebook", price="3.50", condition="Good",
@@ -30,12 +32,47 @@ class MarketTests(TestCase):
     def test_register_login_logout(self):
         password = "A-Test-phrase-1897"
         url = "/account/register/"
-        signup = dict(name="Visitor", email="visitor@example.com", password1=password, password2=password)
+        signup = dict(name="Visitor", whatsapp="+252 61 234 5678", email="visitor@example.com", password1=password, password2=password)
         self.assertEqual(self.client.post(url, signup).status_code, 200)
         self.assertEqual(self.client.get("/").context["data"]["user"], "Visitor")
         self.assertEqual(self.client.post("/account/logout/").status_code, 200)
         self.assertEqual(self.client.post(url, signup).status_code, 400)
         self.assertEqual(self.client.post("/account/login/", dict(email="VISITOR@example.com", password=password)).status_code, 200)
+
+    def test_contact_validation_and_updates(self):
+        user = Client()
+        data = dict(name="Visitor", email="v@example.com", password1="Test-Market-7481", password2="Test-Market-7481")
+        for bad in ["", "abc", "+2520612345678", "+0000000000"]:
+            self.assertEqual(user.post("/account/register/", dict(data, whatsapp=bad)).status_code, 400)
+        self.assertFalse(User.objects.filter(email=data["email"]).exists())
+        self.assertEqual(user.post("/account/register/", dict(data, whatsapp="061 234 5678")).status_code, 200)
+        self.assertEqual(user.get("/api/state/").json()["whatsapp"], "+252612345678")
+        self.assertEqual(user.post("/account/profile/", {"whatsapp":"bad"}).status_code, 400)
+        path = self.create()
+        self.client.post("/account/profile/", {"whatsapp":"+12025550126"})
+        self.assertEqual(user.get("/api/state/").json()["items"][0]["whatsapp"], "+12025550126")
+        self.assertNotContains(Client().get("/"), "+12025550126")
+        self.assertEqual(user.post(path+"buy/", {"price":"4.00"}).status_code, 409)
+        self.assertEqual(user.post(path+"buy/", {"price":"3.50"}).status_code, 200)
+        order = self.client.get("/api/state/").json()["deals"][0]
+        self.assertEqual(order["whatsapp"], "+252612345678")
+        self.assertEqual(order["pickup"], "Library")
+        self.assertEqual(user.get("/api/state/").json()["deals"][0]["whatsapp"], "+12025550126")
+        url = "/deals/%s/" % order["id"]
+        self.assertEqual(user.post(url+"accept/").status_code, 403)
+        self.assertEqual(self.client.post(url+"accept/").status_code, 200)
+        self.assertTrue(user.get("/api/state/").json()["deals"][0]["accepted"])
+        self.client.post(url+"cancel/")
+        self.assertFalse(user.get("/api/state/").json()["deals"][0].get("whatsapp"))
+
+    def test_legacy_contact_required(self):
+        self.buyer.contact.delete()
+        path = self.create()
+        self.client.force_login(self.buyer)
+        self.assertEqual(self.client.post(path+"buy/").status_code, 400)
+        self.assertEqual(self.client.post("/shop/", {"name":"New store"}).status_code, 400)
+        self.assertEqual(self.client.post("/account/profile/", {"whatsapp":"+12025550124"}).status_code, 200)
+        self.assertEqual(self.client.post(path+"buy/").status_code, 200)
 
     def test_crud(self):
         path = self.create()
@@ -82,6 +119,7 @@ class MarketTests(TestCase):
         buyer, outsider = Client(), Client()
         buyer.force_login(self.buyer)
         stranger = User.objects.create_user("third")
+        Contact.objects.create(user=stranger,whatsapp="+12025550125")
         outsider.force_login(stranger)
         self.assertEqual(self.client.post(path+"buy/").status_code, 400)
         self.assertEqual(buyer.post(path+"buy/").status_code, 200)
@@ -93,6 +131,8 @@ class MarketTests(TestCase):
         self.assertEqual(outsider.get("/api/state/").json()["deals"], [])
         self.assertEqual(outsider.post(url+"cancel/").status_code, 403)
         self.assertEqual(buyer.post(url+"complete/").status_code, 403)
+        self.assertEqual(self.client.post(url+"complete/").status_code, 409)
+        self.assertEqual(self.client.post(url+"accept/").status_code, 200)
         self.assertEqual(self.client.post(url+"complete/").status_code, 200)
         self.assertEqual(self.client.post(url+"complete/").status_code, 409)
         self.assertTrue(Listing.objects.get().sold)
@@ -121,7 +161,7 @@ class MarketTests(TestCase):
     def test_invalid_data(self):
         self.assertEqual(self.client.post("/items/new/", self.fields).status_code, 400)
         path = self.create()
-        for bad in [dict(price="-1"), dict(whatsapp="abc"), dict(title=""), dict(category="unknown"),
+        for bad in [dict(price="-1"), dict(title=""), dict(category="unknown"),
                     dict(image=SimpleUploadedFile("file.jpg", b"wrong", "image/jpeg"))]:
             self.assertEqual(self.client.post(path+"edit/", dict(self.fields, **bad)).status_code, 400)
 
@@ -152,6 +192,7 @@ class MarketTests(TestCase):
         order = self.client.get("/api/state/").json()["deals"][0]
         self.assertEqual(order["contact"], self.buyer.email)
         self.assertNotIn("sellerId", order)
+        self.client.post("/deals/%s/accept/" % order["id"])
         self.client.post("/deals/%s/complete/" % order["id"])
         self.assertEqual(Client().get(path+"photo/").status_code, 404)
         guest.force_login(User.objects.create_superuser("boss", password="strongpw"))
@@ -160,11 +201,56 @@ class MarketTests(TestCase):
         self.assertEqual(stats["deals"][0]["sellerId"], self.seller.pk)
         self.assertEqual(stats["deals"][0]["buyerId"], self.buyer.pk)
 
+    def test_product_landing(self):
+        self.create()
+        item = Listing.objects.get()
+        path = f"/product/{item.pk}/"
+        self.assertContains(Client().get(path), "<title>Notebook | CampusConnect")
+        self.assertContains(Client().get("/sitemap.xml"), path)
+        item.sold = True
+        item.save()
+        self.assertNotContains(Client().get("/sitemap.xml"), path)
+        self.assertEqual(Client().get(path).status_code, 404)
+
     def test_seed(self):
         for _ in range(2):
             call_command("seed")
         self.assertEqual(Listing.objects.count(), 9)
         self.assertFalse(Listing.objects.first().seller.has_usable_password())
+
+
+
+    def test_cart_atomicity_receipts_and_conflicts(self):
+        from json import dumps
+        for _ in range(2):
+            self.create()
+        rows = [dict(id=i.pk, price="3.50", qty=1) for i in Listing.objects.all()]
+        checkout = lambda lines: self.client.post("/checkout/", {"lines": dumps(lines)})
+        self.assertEqual(checkout(rows).status_code, 409)
+        self.client.force_login(self.buyer)
+        self.assertEqual(checkout(rows * 2).status_code, 400)
+        self.assertEqual(checkout([rows[0], dict(rows[1], price="1")]).status_code, 409)
+        self.assertFalse(self.buyer.purchases.exists())
+        code = checkout(rows).json()["receipt"]
+        self.assertEqual(self.buyer.purchases.filter(receipt=code).count(), 2)
+        self.assertEqual(checkout(rows).status_code, 409)
+        self.assertEqual(self.buyer.purchases.count(), 2)
+        self.assertEqual(self.client.get("/api/state/").json()["deals"][0]["receipt"], code)
+        self.assertEqual(Client().get("/api/state/").json()["deals"], [])
+
+    def test_cart_practice_is_private(self):
+        from json import dumps
+        call_command("seed")
+        item = Listing.objects.first()
+        row = dict(id=item.pk, qty=3, price=str(item.price))
+        data = dict(mode="practice", lines=dumps([row]))
+        self.assertEqual(Client().post("/checkout/", data).status_code, 403)
+        self.assertEqual(self.client.post("/checkout/", data).status_code, 200)
+        state = self.client.get("/api/state/").json()
+        self.assertEqual(state["deals"], [])
+        self.assertEqual(state["practice"][0]["lines"][0]["qty"], 3)
+        self.client.force_login(self.buyer)
+        self.assertEqual(self.client.get("/api/state/").json()["practice"], [])
 
 
 class DiscoveryTests(TestCase):
@@ -179,6 +265,6 @@ class DiscoveryTests(TestCase):
         call_command("seed")
         page = self.client.get("/", secure=True)
         self.assertContains(page, 'rel="canonical" href="https://testserver/"')
-        self.assertContains(page, 'Introduction to Algorithms')
+        self.assertContains(page, 'Study Book Bundle')
         self.assertContains(page, 'id="grid"')
         self.assertContains(page, 'Student Marketplace in Mogadishu')

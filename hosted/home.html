@@ -1,0 +1,92 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>CampusConnect | Student Marketplace in Mogadishu</title>
+  <meta name="description" content="Buy and sell secondhand textbooks, laptops and campus essentials in Mogadishu. Browse student listings, compare prices and arrange pickup with sellers.">
+  <meta name="robots" content="index,follow">
+  <link rel="canonical" href="https://testserver/">
+  <meta property="og:title" content="CampusConnect | Student Marketplace in Mogadishu">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://testserver/">
+  <meta property="og:image" content="https://testserver/static/img/gear.webp">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CampusConnect","url":"https://testserver/"}</script>
+  <link rel="stylesheet"  href="/static/vendor/bootstrap.min.css">
+  <link rel="stylesheet" href="/static/market.css?v=30">
+  <link rel="stylesheet" href="/static/dashboard.css?v=30">
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="/" aria-label="CampusConnect home"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><path fill="#e92d73" d="M6 12h28l3 21q0 4-4 4H7q-4 0-4-4z"/><path stroke="white" stroke-width="3" d="M13 14v-3a7 7 0 0114 0v3" fill="none"/><path fill="white" d="m8 22 12-5 12 5-12 5zM13 26v4q7 5 14 0v-4l-7 3z"/><path stroke="white" d="M31 22v6"/></svg>Campus<span>Connect</span></a>
+    <nav aria-label="Main">
+      <a href="/" data-page="browse" class="active">Market</a>
+      <a href="#shops" data-page="shops">Shops</a>
+      <a href="#saved" data-page="saved"><i data-lucide="heart"></i>Favourites<span id="favCount"></span></a>
+      <a href="#cart" data-page="cart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h3l3 13h12l2-10H6"/><circle cx="10" cy="20" r="1"/><circle cx="19" cy="20" r="1"/></svg>Cart <b id="cartCount">0</b></a>
+      <a href="#dashboard" data-page="dashboard" hidden>Dashboard</a>
+      <a href="#admin" data-page="admin" hidden>Admin</a>
+    </nav>
+    <div class="actions">
+      <button id="account">Sign in</button>
+      <button id="joinTab">Sign up</button>
+      <button class="primary" id="sell"><i data-lucide="store"></i><span>Open a shop</span></button>
+    </div>
+  </div>
+</header>
+<main class="wrap" id="market">
+  <section id="cart" hidden></section>
+  <section id="dash" hidden></section>
+  <section id="directory" hidden></section>
+  <section id="shop">
+  <section class="hero" id="hero">
+    <img src="/static/img/gear.webp" alt="" fetchpriority="high">
+    <div>
+      <div class="eyebrow">Mogadishu · Student market</div>
+      <h1>Your campus<br>marketplace<span>.</span></h1>
+      <p>Find what you need. Sell what you’ve outgrown.</p>
+      <form id="search" role="search">
+        <i data-lucide="search"></i>
+        <input type="search" id="query" aria-label="Search listings" placeholder="Search the market">
+        <button class="primary">Search</button>
+      </form>
+    </div>
+  </section>
+  <div id="profile" hidden></div>
+
+  <div id="categories" role="group" aria-label="Categories"></div>
+  <div class="heading">
+    <h2 id="title">Latest listings</h2>
+    <label class="sort"><i data-lucide="arrow-down-up"></i>
+      <select aria-label="Sort listings" id="sort">
+        <option value="new">Newest first</option>
+        <option value="low">Price low to high</option>
+        <option value="high">Price high to low</option>
+        <option value="old">Oldest first</option>
+      </select><i data-lucide="chevron-down"></i>
+    </label>
+  </div>
+  <div id="grid" aria-live="polite">
+
+  </div>
+  </section>
+</main>
+<footer class="wrap">
+  <div class="signature"><a class="brand" href="/">Campus<span>Connect</span></a>
+    <p id="note">A marketplace for students in Mogadishu.</p>
+    <button data-copy="">Copy public link</button>
+  </div>
+  <div><strong>Explore</strong><a href="/" data-page="browse">Marketplace</a><a href="#shops" data-page="shops">Campus shops</a><a href="#saved" data-page="saved">Favourites</a></div>
+  <div><strong>Your account</strong><a href="#cart" data-page="cart">Shopping cart</a><a href="#dashboard" data-page="dashboard">Orders &amp; receipts</a><a href="#seller" data-page="seller">Seller dashboard</a><a href="#admin" data-page="admin">Manager sign in</a></div>
+  <div><strong>Safe shopping</strong><p>Meet in a public place on campus. Check the item before you pay the seller.</p></div>
+  <div class="bottom">© 2026 CampusConnect <span>Campus pickup · USD</span></div>
+</footer>
+<dialog aria-labelledby="dialogtitle"><button id="close" aria-label="Close"><i data-lucide="x"></i></button><section id="panel"></section></dialog>
+<div id="toast" role="status" hidden></div>
+<script id="initial" type="application/json">{"items": [], "shops": [], "deals": [], "members": [], "user": "", "admin": false, "email": "", "categories": [], "conditions": []}</script>
+<script src="/static/vendor/icons.js"></script>
+<script src="/static/market.js?v=30"></script>
+</body>
+</html>

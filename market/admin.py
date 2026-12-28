@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Listing, Deal, Shop
+from .models import Listing, Deal, Shop, Contact
 
 
 @admin.register(Listing)
@@ -29,3 +29,9 @@ class ShopAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "created")
     search_fields = ("name", "owner__email")
     readonly_fields = ("created",)
+
+
+@admin.register(Contact)
+class ContactAdmin(admin.ModelAdmin):
+    list_display = ("user", "whatsapp")
+    search_fields = ("user__email", "whatsapp")

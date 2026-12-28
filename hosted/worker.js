@@ -1,0 +1,332 @@
+const response=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'private,no-store'}});
+const error=(message,status=400)=>response({error:message},status);
+const ok=()=>response({ok:true});
+const guest={hosted:true,user:'',email:'',admin:false,items:[],members:[],deals:[],categories:sample.categories,conditions:sample.conditions};
+const now=()=>new Date().toISOString();
+const escapeHtml=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+async function homepage(origin,db,id) {
+ const data=await marketState(db,null);
+ let shell=html;
+ if(id!==undefined){
+   const item=data.items.find(i=>i.id===id);
+   if(!item)return error('Listing no longer available.',404);
+   shell=html.replaceAll('CampusConnect | Student Marketplace in Mogadishu',()=>escapeHtml(item.title).replaceAll('%','&#37;')+' | CampusConnect')
+      .replace(/<meta name="description" content="[^"]*">/,()=>`<meta name="description" content="${escapeHtml(item.description.slice(0,155)).replaceAll('%','&#37;')}">`)
+      .replaceAll('%%ORIGIN%%/">', '%%ORIGIN%%/product/'+id+'/">')
+      .replace('%%ORIGIN%%/static/img/gear.webp','%%ORIGIN%%'+item.image);
+   if(item.sample)shell=shell.replace('index,follow','noindex,follow');
+ }
+ const cards=data.items.map(r=>`<article><div class="cover"><img src="${r.image}" alt="${escapeHtml(r.title)}"></div><div class="line"><a class="item" href="/product/${r.id}/">${escapeHtml(r.title)}</a><span class="price">$${escapeHtml(r.price)}</span></div><p class="meta">${escapeHtml(r.category)} · ${escapeHtml(r.pickup)}</p></article>`).join('');
+
+ const body=shell.replaceAll('%%ORIGIN%%',origin).replace(/%%(DATA|GRID)%%/g,slot=>slot==='%%DATA%%'?JSON.stringify(data).replaceAll('<','\\u003c'):cards);
+ return new Response(body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; base-uri 'none'; form-action 'self'; object-src 'none'"}});
+}
+const hex=buffer=>Array.from(new Uint8Array(buffer),c=>c.toString(16).padStart(2,'0')).join('');
+const random=()=>hex(crypto.getRandomValues(new Uint8Array(32)));
+const enc=new TextEncoder();
+const digest=async value=>hex(await crypto.subtle.digest('SHA-256',enc.encode(value)));
+async function hashPassword(pass,salt){
+ const key=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);
+ return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:100000,hash:'SHA-512'},key,256));
+}
+async function allowed(db,key,max){
+ const expires=Math.floor(Date.now()/600000)+1;
+ const bucket=await digest(key+':'+expires);
+ const counter=await db.prepare('INSERT INTO limits_cc(bucket,hits,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 RETURNING hits').bind(bucket,expires).first();
+ return counter.hits<=max;
+}
+const phoneError='Enter an international WhatsApp number, for example +252 61 XXX XXXX.';
+function normalizePhone(raw){
+ let n=String(raw||'').replace(/[\s().-]/g,'');
+ if(n.startsWith('00'))n='+'+n.slice(2);
+ else if(/^0[1-9][0-9]{8}$/.test(n))n='+252'+n.slice(1);
+ else if(n.startsWith('252'))n='+'+n;
+ if(n.startsWith('+252')&&!/^\+252[1-9][0-9]{8}$/.test(n))return '';
+ return /^\+[1-9][0-9]{7,14}$/.test(n)?n:'';
+}
+async function account(request,db,action){
+ const data=await request.formData();
+ const email=String(data.get('email')||'').trim().toLowerCase();
+ const register=action==='register';
+ const password=String(data.get(register?'password1':'password')||'');
+ if(email.length>150||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return error('Enter a valid email address.');
+ if(!password||password.length>128)return error('Check your password.');
+ const ip=request.headers.get('cf-connecting-ip');
+ if(!await allowed(db,'auth:'+email,12)||ip&&!await allowed(db,'ip:'+ip,100))return error('Too many attempts. Try again in ten minutes.',429);
+ let id;
+ if(register){
+  const number=normalizePhone(data.get('whatsapp'));
+  if(!number)return error(phoneError);
+  const name=String(data.get('name')||'').trim();
+  if(name.length<2||name.length>60)return error('Please enter your full name.');
+  if(password!==data.get('password2'))return error('Passwords do not match.');
+  if(password.length<8||/^\d+$/.test(password)||['password','password1','password123',email].includes(password.toLowerCase()))return error('Choose a stronger password with at least 8 characters.');
+  id=crypto.randomUUID();
+  const salt=random();
+  const result=await db.prepare('INSERT OR IGNORE INTO members(id,email,name,salt,password_hash,created,whatsapp) VALUES(?,?,?,?,?,?,?)').bind(id,email,name,salt,await hashPassword(password,salt),now(),number).run();
+  if(!result.meta.changes)return error('Email already registered. Sign in instead.');
+ }else{
+  const m=await db.prepare('SELECT id,salt,password_hash,active FROM members WHERE email=?').bind(email).first();
+  const value=await hashPassword(password,m?.salt||random());
+  if(!m?.active||value!==m.password_hash)return error('Email or password is incorrect, or the account is inactive.',403);
+  id=m.id;
+ }
+ const ticket=random();
+ await db.batch([
+  db.prepare('DELETE FROM sessions WHERE expires<=?').bind(Date.now()),
+  db.prepare('DELETE FROM limits_cc WHERE expires<=?').bind(Math.floor(Date.now()/600000)),
+  db.prepare('INSERT INTO sessions(digest,owner,expires) VALUES(?,?,?)').bind(await digest(ticket),id,Date.now()+86400000)
+ ]);
+ return response({ticket});
+}
+async function marketState(db,member){
+ const m=member||{id:'',admin:0,name:'',email:''};
+ const admin=!!m.admin;
+ const statements=[
+  db.prepare(`SELECT l.id,l.title,l.price,l.category,l.condition,l.description,l.pickup,
+    CASE WHEN ?<>'' THEN COALESCE(NULLIF(s.whatsapp,''),l.whatsapp) ELSE '' END AS whatsapp,l.created AS date,l.sold,
+    l.owner=? AS mine,l.owner AS storeOwner,(l.sold=0 AND s.active=1) AS visible,
+    EXISTS(SELECT 1 FROM deals d WHERE d.listing=l.id AND d.status IN ('Pending','Completed')) AS locked
+    FROM listings l JOIN members s ON s.id=l.owner WHERE ?=1 OR (l.sold=0 AND s.active=1) OR l.owner=? ORDER BY l.id DESC`).bind(m.id,m.id,m.admin,m.id),
+  db.prepare(`SELECT s.id AS owner,s.active,s.whatsapp,h.id,h.name,h.description,h.created AS date,
+    (SELECT MIN(l.id) FROM listings l WHERE l.owner=s.id) AS firstItem
+    FROM members s LEFT JOIN shops h ON h.owner=s.id
+    WHERE (?=1 OR s.active=1) AND (h.id IS NOT NULL OR EXISTS(SELECT 1 FROM listings WHERE owner=s.id))`).bind(m.admin)
+ ];
+ if(member)statements.push(
+  db.prepare('SELECT item FROM favorites WHERE owner=?').bind(m.id),
+  db.prepare(`SELECT d.id,d.receipt,d.listing,d.title,d.price,d.status,d.accepted,
+    COALESCE(NULLIF(d.pickup,''),l.pickup,'') AS pickup,
+    CASE WHEN d.status='Cancelled' THEN '' WHEN d.seller=? AND b.active=1 THEN b.whatsapp
+         WHEN d.buyer=? AND s.active=1 THEN COALESCE(NULLIF(s.whatsapp,''),l.whatsapp,'') ELSE '' END AS whatsapp,
+    d.created AS date,b.name AS buyer,s.name AS seller,
+    d.buyer=? AS buying,d.seller=? AS selling,CASE WHEN ?=1 OR d.seller=? THEN b.email ELSE '' END AS contact,
+    CASE WHEN ?=1 THEN d.seller END AS sellerId, CASE WHEN ?=1 THEN d.buyer END AS buyerId
+    FROM deals d JOIN members b ON d.buyer=b.id JOIN members s ON d.seller=s.id LEFT JOIN listings l ON l.id=d.listing
+    WHERE ?=1 OR d.buyer=? OR d.seller=? ORDER BY d.id DESC`).bind(m.id,m.id,m.id,m.id,m.admin,m.id,m.admin,m.admin,m.admin,m.id,m.id),
+  db.prepare('SELECT code,created AS date,lines FROM practice_receipts WHERE owner=? ORDER BY created DESC').bind(m.id),
+  admin?db.prepare('SELECT id,name,email,whatsapp,created AS date,admin,active FROM members ORDER BY created DESC'):db.prepare('SELECT 1 FROM members WHERE admin=1 LIMIT 1')
+ );
+ const [list,stores,saved,transactions,practice,directory]=await db.batch(statements);
+ const fav=new Set((saved?.results||[]).map(row=>row.item));
+ const shops=new Map(stores.results.map(r=>[r.owner,{
+   id:r.id||'legacy-'+r.firstItem,name:r.name||'Campus shop '+r.firstItem,description:r.description||'',
+   whatsapp:member?r.whatsapp:'',active:!!r.active,mine:r.owner===m.id,...(admin?{owner:r.owner,date:r.date}:{})
+ }]));
+ const items=list.results.map(({storeOwner,...r})=>{
+   const store=shops.get(storeOwner);
+   return {...r,shopId:store.id,seller:store.name,id:r.id+100,image:'/items/'+(r.id+100)+'/photo/'};
+ }).concat(sample.items.map(r=>({...r,seller:'Campus sample',visible:true,shopId:''}))).map(r=>({...r,saved:fav.has(r.id)}));
+ const deals=(transactions?.results||[]).map(row=>({...row,listing:row.listing+100}));
+ return {...guest,user:m.name,email:m.email,whatsapp:m.whatsapp||"",admin,canClaim:!!member&&!admin&&!directory.results.length,
+    practice:(practice?.results||[]).map(p=>({...p,lines:JSON.parse(p.lines)})), items,shops:[...shops.values()],deals,members:admin?directory.results:[]};
+}
+async function saveShop(db,user,request){
+ const form=await request.formData();
+ const name=String(form.get('name')||'').trim().replace(/\s+/g,' ');
+ const description=String(form.get('description')||'').trim();
+ if(name.length<2||name.length>60||description.length>240)return error('Check the shop name and description.');
+ const taken=error('That shop name is already taken.',409);
+ try{
+  await db.prepare(`INSERT INTO shops(id,owner,name,description,created)
+    VALUES(COALESCE((SELECT 'legacy-' || MIN(id) FROM listings WHERE owner=?),?),?,?,?,?)
+    ON CONFLICT(owner) DO UPDATE SET name=excluded.name,description=excluded.description`)
+    .bind(user,crypto.randomUUID(),user,name,description,now()).run();
+ }catch(e){if(String(e.message).includes('UNIQUE'))return taken;throw e}
+ return ok();
+}
+
+async function writeListing(request,db,user,id,number){
+ if(Number(request.headers.get('Content-Length'))>1000000) return error('Image too large.',413);
+ const form=await request.formData();
+ const values=['title','price','category','condition','description','pickup','whatsapp'].map(key=>String(form.get(key)||'').trim());
+ values[6]=number;
+ const [title,price,category,condition,description,pickup,phone]=values;
+ if(!title || title.length>80 || !description || description.length>1000 || !pickup || pickup.length>60) return error('Check title, description and pickup location.');
+ if(!sample.categories.includes(category)||!sample.conditions.includes(condition)) return error('Choose a category and condition.');
+ if(!/^\d{1,6}(\.\d{1,2})?$/.test(price)||Number(price)<0.01) return error('Enter a valid price.');
+ if(!/^\+?[1-9][0-9]{7,14}$/.test(phone)) return error('Check the country code and phone number.');
+ const file=form.get('image');
+ let image=null;
+ if(file?.size){
+  if(file.size>800000||file.type!=='image/jpeg') return error('Use a smaller photo.');
+  image=await file.arrayBuffer();
+  const bytes=new Uint8Array(image);
+  if(bytes[0]!==255||bytes[1]!==216||bytes[2]!==255) return error('Invalid photo.');
+ }
+ if(!id){
+  if(!image) return error('Choose a photo.');
+  const count=await db.prepare('SELECT COUNT(*) AS n FROM listings WHERE owner=?').bind(user).first();
+  if(count.n>=40) return error('You can keep up to 40 listings.');
+  await db.prepare('INSERT INTO listings(title,price,category,condition,description,pickup,whatsapp,owner,photo,created) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(...values,user,image,new Date().toISOString()).run();
+ }else{
+  const changed=await db.prepare(`UPDATE listings SET title=?,price=?,category=?,condition=?,description=?,pickup=?,whatsapp=?,photo=COALESCE(?,photo) WHERE id=? AND owner=? AND NOT EXISTS (SELECT 1 FROM deals WHERE listing=? AND status IN ('Pending','Completed'))`).bind(...values,image,id,user,id).run();
+  if(!changed.meta.changes)return error('Listing no longer available for editing.',409);
+ }
+ return response({ok:true});
+}
+async function route(request,env){
+ const {pathname:path,origin}=new URL(request.url);
+ const db=env.DB;
+ const get=request.method==='GET'||request.method==='HEAD';
+ if(get){
+  if(path==='/robots.txt')return new Response('User-agent: *\nAllow: /\nDisallow: /account/\nDisallow: /api/\nSitemap: '+origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
+  const product=path.match(/^\/product\/(\d+)\/$/);
+  if(product)return homepage(origin,db,Number(product[1]));
+  if(path==='/sitemap.xml'){
+   const ids=await db.prepare('SELECT l.id FROM listings l JOIN members m ON m.id=l.owner WHERE l.sold=0 AND m.active=1').all();
+   const links=ids.results.map(r=>'<url><loc>'+origin+'/product/'+(r.id+100)+'/</loc></url>').join('');
+   return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+origin+'/</loc></url>'+links+'</urlset>',{headers:{'content-type':'application/xml'}});
+  }
+  if(Object.hasOwn(assets,path)){
+   const [type,encoded]=assets[path];
+   return new Response(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),{headers:{'Content-Type':type,'Cache-Control':'public,max-age=300'}});
+  }
+  if(path==='/')return homepage(origin,db);
+ }else{
+  if(request.method!=='POST')return error('Invalid request.',405);
+  if(request.headers.get('origin')!==origin||request.headers.get('x-campus-request')!=='1')return error('Reload the page and try again.',403);
+  if(path.startsWith('/account/')&&Number(request.headers.get('Content-Length'))>20000)return error('Invalid form.',413);
+  if(path==='/account/register/'||path==='/account/login/')return account(request,db,path.split('/')[2]);
+ }
+ const ticket=request.headers.get('x-cc-session')||'';
+ const token=/^[a-f0-9]{64}$/.test(ticket)?await digest(ticket):'';
+ const m=token?await db.prepare('SELECT m.id,m.name,m.email,m.whatsapp,m.admin FROM members m JOIN sessions s ON s.owner=m.id WHERE s.digest=? AND s.expires>? AND m.active=1').bind(token,Date.now()).first():null;
+ if(get&&path==='/api/state/')return response(await marketState(db,m));
+ if(!get&&path==='/account/logout/'){
+  await db.prepare('DELETE FROM sessions WHERE digest=?').bind(token).run();
+  return ok();
+ }
+ const user=m?.id||'';
+ const match=path.match(/^\/items\/(\d+)\/(save|edit|delete|sold|photo|buy)\/$/);
+ const key=match?Number(match[1]):0, id=key-100, action=match?.[2];
+ if(get){
+  if(action==='photo'){
+   const row=await db.prepare('SELECT l.photo FROM listings l JOIN members s ON l.owner=s.id WHERE l.id=? AND ((l.sold=0 AND s.active=1) OR l.owner=? OR ?=1)').bind(id,user,m?.admin||0).first();
+   if(row)return new Response(new Uint8Array(row.photo),{headers:{'content-type':'image/jpeg','X-Content-Type-Options':'nosniff','cache-control':'private,no-store'}});
+  }
+  return error('Page not found.',404);
+ }
+ if(!m)return error('Sign in again to continue.',403);
+ if(path==="/checkout/")return checkout(request,db,m);
+ if(path==='/account/profile/'){
+  const form=await request.formData();
+  const number=normalizePhone(form.get('whatsapp'));
+  if(!number)return error(phoneError);
+  await db.batch([
+    db.prepare('UPDATE members SET whatsapp=? WHERE id=?').bind(number,user),
+    db.prepare('UPDATE listings SET whatsapp=? WHERE owner=?').bind(number,user)
+  ]);
+  return ok();
+ }
+ if(!m.whatsapp && (path==='/shop/'||path==='/items/new/'||action==='buy'||action==='edit'))return error(phoneError);
+ if(path==='/shop/')return saveShop(db,user,request);
+ if(path==='/account/claim/'){
+  if(!await allowed(db,'claim:'+user,5))return error('Try again in ten minutes.',429);
+  const form=await request.formData();
+  if(await digest(String(form.get('key')||'').trim())!==ownerHash)return error('Invalid owner key.',403);
+  const res=await db.prepare('UPDATE OR IGNORE members SET admin=1 WHERE id=? AND active=1 AND NOT EXISTS (SELECT 1 FROM members WHERE admin=1)').bind(user).run();
+  return res.meta.changes?ok():error('Admin already activated.',409);
+ }
+ const member=path.match(/^\/members\/([0-9a-f-]+)\/toggle\/$/);
+ if(member){
+  if(!m.admin)return error('Administrator access required.',403);
+  const target=member[1];
+  const rows=await db.batch([
+   db.prepare('UPDATE members SET active=1-active WHERE id=? AND admin=0').bind(target),
+   db.prepare('DELETE FROM sessions WHERE owner=? AND EXISTS (SELECT 1 FROM members WHERE id=? AND active=0)').bind(target,target),
+   db.prepare(`UPDATE deals SET status='Cancelled' WHERE status='Pending' AND (buyer=? OR seller=?) AND EXISTS(SELECT 1 FROM members WHERE id=? AND active=0)`).bind(target,target,target)
+  ]);
+  return rows[0].meta.changes?ok():error('Member unavailable.',403);
+ }
+ const deal=path.match(/^\/deals\/(\d+)\/(complete|cancel|accept)\/$/);
+ if(deal){
+  const order=Number(deal[1]);
+  if(deal[2]==='accept'){
+   const result=await db.prepare("UPDATE deals SET accepted=1 WHERE id=? AND seller=? AND status='Pending' AND accepted=0").bind(order,user).run();
+   return result.meta.changes?ok():error('Only the seller can accept a new order.',403);
+  }
+  if(deal[2]==='cancel'){
+   const result=await db.prepare(`UPDATE deals SET status='Cancelled' WHERE id=? AND status='Pending' AND (buyer=? OR seller=? OR ?=1)`).bind(order,user,user,m.admin).run();
+   return result.meta.changes?ok():error('Cannot cancel this order.',403);
+  }
+  const result=await db.batch([
+   db.prepare(`UPDATE deals SET status='Completed' WHERE id=? AND seller=? AND accepted=1 AND status='Pending' AND listing IN (SELECT id FROM listings WHERE sold=0 AND owner=?) AND buyer IN (SELECT id FROM members WHERE active=1)`).bind(order,user,user),
+   db.prepare(`UPDATE listings SET sold=1 WHERE id=(SELECT listing FROM deals WHERE id=? AND seller=? AND status='Completed')`).bind(order,user)
+  ]);
+  return result[0].meta.changes?ok():error('The seller must accept an order before completing it.',403);
+ }
+ if(path==='/items/new/'){
+  if(!await db.prepare('SELECT 1 FROM shops WHERE owner=? UNION ALL SELECT 1 FROM listings WHERE owner=? LIMIT 1').bind(user,user).first())return error('Open a shop first.',403);
+  return writeListing(request,db,user,0,m.whatsapp);
+ }
+ if(!match||!Number.isSafeInteger(key))return error('Invalid listing.',404);
+ if(action==='buy'){
+  const expected=String((await request.formData()).get('price')||'');
+  const result=await db.prepare(`INSERT OR IGNORE INTO deals(listing,buyer,seller,title,price,created,pickup)
+   SELECT l.id,?,l.owner,l.title,l.price,?,l.pickup FROM listings l JOIN members s ON s.id=l.owner
+   WHERE l.id=? AND l.sold=0 AND l.owner<>? AND s.active=1 AND (?='' OR l.price=?)`).bind(user,now(),id,user,expected,expected).run();
+  return result.meta.changes?ok():error('Price changed or item unavailable. Refresh the listing.',409);
+ }
+ const row=id>0?await db.prepare(`SELECT l.owner,l.sold,s.active FROM listings l JOIN members s ON s.id=l.owner WHERE l.id=?`).bind(id).first():null;
+ if(action==='save' && (sample.items.some(it=>it.id===key)||row&&row.active&&!row.sold)){
+  const removed=await db.prepare('DELETE FROM favorites WHERE owner=? AND item=?').bind(user,key).run();
+  if(!removed.meta.changes)await db.prepare('INSERT OR IGNORE INTO favorites(owner,item) VALUES (?,?)').bind(user,key).run();
+  return ok();
+ }
+ if(action==='delete'&&row&&(row.owner===user||m.admin)){
+  await db.batch([
+   db.prepare(`UPDATE deals SET status='Cancelled' WHERE listing=? AND status='Pending'`).bind(id),
+   db.prepare('DELETE FROM listings WHERE id=?').bind(id),
+   db.prepare('DELETE FROM favorites WHERE item=?').bind(key)
+  ]);
+  return ok();
+ }
+ if(row?.owner!==user)return error('Only the seller can change this listing.',403);
+ if(action==='edit')return writeListing(request,db,user,id,m.whatsapp);
+ if(action==='sold'){
+  const changed=await db.prepare(`UPDATE listings SET sold=1-sold WHERE id=? AND owner=? AND NOT EXISTS (SELECT 1 FROM deals WHERE listing=? AND status IN ('Pending','Completed'))`).bind(id,user,id).run();
+  return changed.meta.changes?ok():error('Cannot change an ordered item.',409);
+ }
+ return error('Unknown action.');
+}
+export default {async fetch(request,env){
+ try{return await route(request,env)}catch(e){console.error(e.message);return error('Cannot complete the request. Please try again.',503)}
+}};
+
+async function checkout(request,db,m){
+ if(!m.whatsapp)return error(phoneError,403);
+ const form=await request.formData();
+ const demo=form.get('mode')==='practice';
+ let rows;
+ try{rows=JSON.parse(form.get('lines'))}catch{return error('Invalid cart.')}
+ if(!Array.isArray(rows)||!rows.length||rows.length>50||
+    rows.some(r=>!Number.isSafeInteger(r?.id)||r.id<1||typeof r.price!=='string'||
+      !Number.isInteger(r.qty)||r.qty<1||r.qty>(demo?20:1))||
+    new Set(rows.map(r=>r.id)).size!==rows.length)return error('Invalid cart.');
+ const receipt=crypto.randomUUID().replaceAll('-','');
+ const conflict=()=>error('Availability or price changed. Review your cart and retry.',409);
+ if(demo){
+   const lines=[];
+   for(const r of rows){
+     const item=sample.items.find(i=>i.id===r.id);
+     if(!item||item.price!==r.price)return conflict();
+     lines.push({title:item.title,price:item.price,pickup:item.pickup,qty:r.qty});
+   }
+   await db.prepare('INSERT INTO practice_receipts(code,owner,created,lines) VALUES (?,?,?,?)')
+     .bind(receipt,m.id,now(),JSON.stringify(lines)).run();
+ }else{
+   // A single write reserves all distinct listings, or none if any went stale.
+   const result=await db.prepare(`INSERT INTO deals(listing,buyer,seller,title,price,created,pickup,receipt)
+    WITH eligible AS (
+      SELECT l.id,l.owner,l.title,l.price,l.pickup FROM json_each(?) j JOIN listings l ON l.id=json_extract(j.value,'$.id')-100
+      JOIN members s ON s.id=l.owner WHERE s.active=1 AND l.sold=0 AND l.owner<>?
+      AND l.price=json_extract(j.value,'$.price')
+      AND NOT EXISTS (SELECT 1 FROM deals d WHERE d.listing=l.id AND d.status IN ('Pending','Completed'))
+    )
+    SELECT id,?,owner,title,price,?,pickup,? FROM eligible WHERE (SELECT count(*) FROM eligible)=?`)
+    .bind(JSON.stringify(rows),m.id,m.id,now(),receipt,rows.length).run();
+   if(!result.meta.changes)return conflict();
+ }
+ return response({receipt});
+}
