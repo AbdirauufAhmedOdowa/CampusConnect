@@ -9,15 +9,117 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c =>
 const price = item => '$' + Number(item.price).toFixed(2).replace(/\.00$/, '');
 const itemById = id => state.items.find(item => item.id === Number(id));
 
+// All visual effects are optional. Business actions never wait for a transition.
+const motionPreference=window.matchMedia?.('(prefers-reduced-motion: no-preference)');
+const motionOK=()=>motionPreference?.matches && typeof Element.prototype.animate==='function';
+const easeOut='cubic-bezier(.2,.8,.22,1)';
+const effects=new Set();
+function play(node, frames, duration=300, delay=0, easing=easeOut){
+    if(!node||!motionOK())return;
+    const effect=node.animate(frames,{duration,delay,easing,fill:'backwards'});
+    effects.add(effect);
+    effect.onfinish=effect.oncancel=()=>effects.delete(effect);
+    return effect;
+}
+motionPreference?.addEventListener?.('change',()=>{
+    if(!motionOK()) for(const effect of effects)effect.cancel();
+});
+function lift(node,delay=0){
+    play(node,[{opacity:0,translate:'0 16px'},{opacity:1,translate:'0 0'}],390,delay);
+}
+function pulse(node){
+    play(node,[{scale:'.88'},{scale:'1.22',offset:.38},{scale:'1'}],320);
+}
+function showCards(nodes){
+    nodes.forEach((el,i)=>lift(el,Math.min(i,5)*48));
+}
+// Reveal the next row once as it enters view. Leave all cards visible without JS.
+const reveals=typeof IntersectionObserver==='function' ? new IntersectionObserver(entries=>{
+    const incoming=entries.filter(e=>e.isIntersecting&&e.target.isConnected);
+    incoming.forEach(e=>reveals.unobserve(e.target));
+    showCards(incoming.map(e=>e.target));
+},{rootMargin:'0px 0px 12px 0px'}):null;
+function revealGrid(){
+    reveals?.disconnect();
+    if(!motionOK())return;
+    const cards=document.querySelectorAll('#grid article');
+    if(!reveals)return showCards(Array.from(cards).slice(0,6));
+    cards.forEach(el=>reveals.observe(el));
+}
+function positions(selector){
+    const before=new Map();
+    if(motionOK())document.querySelectorAll(selector).forEach(el=>{
+        const r=el.getBoundingClientRect();
+        if(r.bottom>0&&r.top<innerHeight)before.set(el.dataset.key,r);
+    });
+    return before;
+}
+function rearrange(selector,before){
+    if(!motionOK())return;
+    const rows=Array.from(document.querySelectorAll(selector),el=>[el,el.getBoundingClientRect()]);
+    const added=[];
+    for(const [el,r] of rows){
+        if(r.bottom<0||r.top>=innerHeight)continue;
+        const old=before.get(el.dataset.key);
+        if(!old){added.push(el);continue}
+        const x=old.left-r.left,y=old.top-r.top;
+        if(Math.abs(x)+Math.abs(y)<2)continue;
+        if(Math.hypot(x,y)>460){added.push(el);continue}
+        play(el,[{translate:`${x}px ${y}px`,opacity:.58},{translate:'0 0',opacity:1}],330);
+    }
+    showCards(added);
+}
+function savedFeedback(item){
+    if(page==='saved'&&!item.saved){render('reorder');return}
+    counters();
+    const heart=$('#grid [data-save="'+item.id+'"]');
+    if(!heart)return;
+    heart.classList.toggle('chosen',!!item.saved);
+    heart.setAttribute('aria-pressed',String(!!item.saved));
+    heart.setAttribute('aria-label',(item.saved?'Unsave ':'Save ')+item.title);
+    if(!item.saved)return;
+    pulse($('#favCount'));
+    play(heart.querySelector('svg'),[
+        {scale:'.68'},{scale:'1.38',rotate:'-12deg'},{scale:'.95',rotate:'6deg'},{scale:'1',rotate:'0deg'}
+    ],430);
+}
+function cartFeedback(id,origin,source){
+    const badge=$('#cartCount');
+    pulse(badge);
+    pulse($('#grid [data-add="'+id+'"] svg'));
+    if(!motionOK()||!source?.currentSrc)return;
+    const target=badge.getBoundingClientRect();
+    if(target.top<0||target.bottom>innerHeight||!target.width||!origin.width)return;
+    const x=target.left+target.width/2-origin.left-origin.width/2;
+    const y=target.top+target.height/2-origin.top-origin.height/2;
+    const dot=document.createElement('img');
+    dot.className='cart-flight';
+    dot.alt='';
+    dot.src=source.currentSrc;
+    dot.setAttribute('aria-hidden','true');
+    dot.style.left=(origin.left+origin.width/2-23)+'px';
+    dot.style.top=(origin.top+origin.height/2-23)+'px';
+    document.body.appendChild(dot);
+    const effect=play(dot,[
+        {transform:'translate(0,0) scale(.55)',opacity:0},
+        {transform:`translate(${x*.1}px,${y*.32-22}px) scale(1)`,opacity:1,offset:.26},
+        {transform:`translate(${x}px,${y}px) scale(.25)`,opacity:.5}
+    ],510,0,'cubic-bezier(.35,.1,.38,1)');
+    if(!effect)return dot.remove();
+    effect.finished.then(()=>{dot.remove();pulse(badge)},()=>dot.remove());
+}
+
 function notify(message) {
     $('#toast').textContent = message;
     $('#toast').hidden = false;
+    play($('#toast'),[{opacity:0,translate:'0 12px'},{opacity:1,translate:'0 0'}],240);
     clearTimeout(timer);
     timer = setTimeout(() => $('#toast').hidden = true, 2800);
 }
 function openPanel(html) {
     panel.innerHTML = html + '<div role="alert" class="error"></div>';
     if (!dialog.open) dialog.showModal();
+    else play(panel,[{opacity:.45,translate:'0 8px'},{opacity:1,translate:'0 0'}],220);
     dialog.scrollTop = 0;
     panel.querySelector('input')?.focus();
 }
@@ -155,7 +257,7 @@ function go(next){
     if(!['seller','dashboard','admin','shops','cart','saved','browse'].includes(next)&&!next.startsWith('shop/'))next='browse';
     viewed=next.startsWith('shop/')?lookup(next.slice(5)):null;
     if(!viewed&&next.startsWith('shop/'))next='shops';
-    if(page!==next){section='';selectedMember=''}
+    if(page!==next){section='';selectedMember='';reveals?.disconnect()}
     page=next;
     const isDash=['admin','seller','dashboard'].includes(next);
     $('#dash').hidden=!isDash;
@@ -181,7 +283,7 @@ function go(next){
         if($('#shopChat'))$('#shopChat').onclick=()=>auth('login',()=>go(page));
         $('#allShops').onclick=()=>go('shops');
     }
-    render();
+    render('enter');
 }
 function directory(){
     const shops=state.shops.filter(s=>s.active).concat(samples.filter(s=>state.items.some(i=>i.shopId===s.id)));
@@ -201,6 +303,7 @@ function directory(){
     }
     $('#findShop').oninput=draw;
     draw();
+    showCards(Array.from(document.querySelectorAll('.storecard')).slice(0,6));
 }
 async function navigate(target){
     try{await refresh();go(target);window.scrollTo(0,0)}catch(e){report(e)}
@@ -248,7 +351,9 @@ async function loadPhotos() {
         } catch { /* Keep the descriptive alt text if the transfer fails. */ }
     }
 }
-function render() {
+function render(motion) {
+    const before=motion==='reorder'?positions('#grid article'):null;
+    reveals?.disconnect();
     counters();
     const q = $('#query').value.trim().toLowerCase();
     let items = state.items.filter(item => {
@@ -268,7 +373,7 @@ function render() {
         b.setAttribute('aria-pressed',b.dataset.category===category);
     });
     $('#grid').innerHTML = items.map(item => `
-        <article>
+        <article data-key="${item.id}">
             <div class="cover">
                 <img loading="lazy" ${picture(item)} alt="${esc(item.title)}">
                 <button class="save ${item.saved?'chosen':''}" data-save="${item.id}" aria-label="${item.saved?'Unsave':'Save'} ${esc(item.title)}" aria-pressed="${item.saved}">${icons.heart}</button>
@@ -280,6 +385,8 @@ function render() {
             <div class="purchase"><span class="price">${price(item)}</span>${cartButton(item)}</div>
         </article>`).join('');
     loadPhotos();
+    if(motion==='enter')revealGrid();
+    else if(before)rearrange('#grid article',before);
     if (!items.length) {
         const message = {browse:'Try another keyword or category.',saved:'Tap the heart on a listing to save it here.',};
         $('#grid').innerHTML = `<div class="empty"><h2>${page==='browse'?'No matches':'Nothing here yet'}</h2><p>${viewed?'This shop has no active listings.':message[page]}</p>
@@ -339,13 +446,13 @@ async function change(item,action) {
         if(action==='save'&&!state.user){
             item.saved=!item.saved;
             localStorage.setItem('cc_saved',JSON.stringify(state.items.filter(i=>i.saved).map(i=>i.id)));
-            render();
+            savedFeedback(item);
             return notify(item.saved?'Saved on this device':'Removed from saved');
         }
         await post('/items/'+item.id+'/'+action+'/');
         if (action==='save') {
             item.saved = !item.saved;
-            render();
+            savedFeedback(item);
             notify(item.saved?'Saved to your list':'Removed from saved');
         } else {
             await refresh();
@@ -614,7 +721,7 @@ function dashboard(){
         $('#product').onclick=()=>editor();
     }
     if($('#manage'))$('#manage').onclick=sell;
-    document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{section=b.dataset.tab;selectedMember='';dashboard()});
+    document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{section=b.dataset.tab;selectedMember='';dashboard();lift($('#dataTable'))});
     if(section==='Receipts')return receiptList();
     const examples=section==='Examples', buyers=section==='Top buyers', ranked=buyers||section==='Top sellers';
     const users=section==='Accounts',stores=section==='Shops',products=['Products','Listings'].includes(section);
@@ -747,13 +854,18 @@ async function start(){
     const symbols = ['layout-grid','laptop','book-open','pencil-ruler','shirt','lamp','ellipsis'];
     $('#categories').innerHTML = ['All items',...state.categories].map((c,i)=>
         `<button data-category="${esc(c)}">${icons[symbols[i]]}${esc(c)}</button>`).join('');
-    document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{category=b.dataset.category;render()});
+    document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{
+        if(category===b.dataset.category)return;
+        category=b.dataset.category;
+        render('reorder');
+        pulse(b.querySelector('svg'));
+    });
     document.querySelectorAll('[data-page]').forEach(b=>b.onclick=async e=>{
         e.preventDefault();await navigate(b.dataset.page)
     });
     $('#search').onsubmit = event => { event.preventDefault(); render(); $('#title').scrollIntoView({block:'nearest'}); };
     $('#query').oninput = render;
-    $('#sort').onchange = render;
+    $('#sort').onchange = ()=>render('reorder');
     $('#sell').onclick = sell;
     $('#account').onclick = ()=>state.user?accountPanel():auth();
     $('#grid').onclick = event => {
@@ -830,8 +942,19 @@ function adjust(id,qty){
     }
     localStorage.setItem(cartKey(),JSON.stringify(cart));
     counters();
-    if(page==='cart')renderCart();
-    else if(!$('#shop').hidden)render();
+    if(page==='cart'){
+        const before=positions('.basketLine');
+        renderCart();
+        rearrange('.basketLine',before);
+        pulse($('#cartCount'));
+        play($('#cartTotal'),[{color:'#d51964',translate:'0 4px'},{color:'var(--navy)',translate:'0 0'}],370);
+    }else if(!$('#shop').hidden){
+        const old=$('#grid [data-add="'+id+'"]');
+        const hadFocus=old===document.activeElement;
+        if(old)old.outerHTML=cartButton(itemById(id));
+        if(hadFocus)$('#grid [data-add="'+id+'"]')?.focus({preventScroll:true});
+    }
+    return true;
 }
 function cartRows(){
     return Object.entries(bag()).map(([id,qty])=>({id:Number(id),qty,...itemById(id)}));
@@ -848,7 +971,7 @@ function renderCart(){
     }).join('');
     $('#cart').innerHTML=`<div class="topline"><h1>Shopping cart</h1><button id="more">Continue shopping</button></div>`+
         (!rows.length?'<div class="empty"><h2>Your cart is empty</h2><p>Add a product from the marketplace to get started.</p></div>':
-        `<div class="basket"><div>${rows.map(i=>`<div class="basketLine">
+        `<div class="basket"><div>${rows.map(i=>`<div class="basketLine" data-key="${i.id}">
         ${i.image?`<img ${picture(i)} alt="">`:''}
         <div><strong>${esc(i.title||'Unavailable listing')}</strong>
         <p>${available(i)?esc(i.seller)+' · '+esc(i.pickup):'Unavailable · excluded from total'}</p>
@@ -910,7 +1033,7 @@ function showReceipt(code){
     const r=receipts().find(r=>r.code===code);
     if(!r)return notify('Refresh your dashboard to see this receipt.');
     const unpaid=r.lines.filter(i=>i.status==='Pending');
-    openPanel(`<div id="slip"><strong>CampusConnect · Mogadishu</strong>
+    openPanel(`<div id="slip"><svg class="receipt-mark" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="20" pathLength="1"/><path d="m15 24 6 6 12-13" pathLength="1"/></svg><strong>CampusConnect · Mogadishu</strong>
         <h2 id="dialogtitle">${r.demo?'Practice receipt':'Order receipt'}</h2>
         <p>#${esc(code.slice(0,10))} · ${when(r.date)}<br>${esc(state.user)}</p>
         ${r.lines.map(i=>`<div class="slipLine"><div>${i.qty||1} × ${esc(i.title)}<small>${i.id?'#'+i.id+' · '+esc(i.seller)+' · ':''}${esc(i.pickup)}</small>
@@ -930,11 +1053,22 @@ document.addEventListener('click',event=>{
     const {add,line,qty,checkout,receipt}=b.dataset;
     if(add){
         if(bag()[add])return navigate('cart');
-        adjust(Number(add),1);
+        const source=b.closest('article,.product-view')?.querySelector('img');
+        const start=b.getBoundingClientRect();
+        if(!adjust(Number(add),1))return;
         if(dialog.open)dialog.close();
+        cartFeedback(add,start,source);
         notify('Added to cart');
     }
-    if(line)adjust(Number(line),Number(qty));
+    if(line){
+        const keepFocus=document.activeElement===b;
+        const label=b.getAttribute('aria-label');
+        adjust(Number(line),Number(qty));
+        if(keepFocus){
+            const same=label&&$('#cart [data-line="'+line+'"][aria-label="'+label+'"]:not(:disabled)');
+            (same||$('#cart [data-line="'+line+'"]')||$('#cart [data-line]')||$('#more'))?.focus({preventScroll:true});
+        }
+    }
     if(checkout)review(checkout);
     if(receipt)showReceipt(receipt);
 });

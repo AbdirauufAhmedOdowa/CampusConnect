@@ -467,3 +467,76 @@ dialog:has(.product-view){width:min(890px,94%);border:0;box-shadow:0 25px 100px 
  #grid article,.cover img,button,a{transition:none}
  #grid article:hover,article:hover img{transform:none}
 }
+
+/* Motion is progressive. Without animation, every control is already in place. */
+.cart-flight{
+ position:fixed;pointer-events:none;z-index:30;width:46px;height:46px;
+ object-fit:cover;border-radius:50%;border:3px solid white;
+ box-shadow:0 4px 18px #07152e40,0 0 0 2px var(--pink)
+}
+.receipt-mark{display:block;width:46px;height:46px;color:var(--pink);margin-bottom:12px}
+@keyframes cc-enter{from{opacity:0;translate:0 15px}to{opacity:1;translate:0 0}}
+@keyframes cc-cover{from{opacity:.58;scale:1.045}to{opacity:1;scale:1}}
+@keyframes cc-line{from{scale:0 1}to{scale:1 1}}
+@keyframes cc-dot{
+ 0%{opacity:0;translate:0 -20px}
+ 58%{opacity:1;translate:0 0}
+ 78%{translate:0 -5px}
+ 100%{translate:0 0}
+}
+@keyframes cc-modal{from{opacity:0;scale:.965;translate:0 14px}to{opacity:1;scale:1;translate:0 0}}
+@keyframes cc-dim{from{opacity:0}to{opacity:1}}
+@keyframes cc-heart-ring{
+ from{scale:.7;opacity:1}
+ to{scale:1.52;opacity:0}
+}
+@keyframes cc-ink{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@media screen and (prefers-reduced-motion:no-preference){
+ :root{--ease-out:cubic-bezier(.2,.8,.22,1)}
+ #hero img{animation:cc-cover 1.05s var(--ease-out) backwards;transform-origin:60% 46%}
+ #hero .eyebrow,#hero h1,#hero p,#hero #search{animation:cc-enter .52s var(--ease-out) backwards}
+ #hero .eyebrow:before{transform-origin:left;animation:cc-line .52s var(--ease-out) .16s backwards}
+ #hero h1{animation-delay:.055s}
+ #hero h1 span{display:inline-block;animation:cc-dot .48s .3s backwards}
+ #hero p{animation-delay:.12s}
+ #hero #search{animation-delay:.18s;transition:box-shadow .22s}
+ #hero #search:focus-within{box-shadow:0 0 0 7px #ff82b12e}
+ #hero #search:focus-within svg{color:var(--pink);rotate:-12deg}
+ #hero #search svg{transition:rotate .24s var(--ease-out),color .2s}
+ nav a.active:after{animation:cc-line .29s var(--ease-out)}
+ #categories{animation:cc-enter .42s var(--ease-out) .13s backwards}
+ #cart:not([hidden]),#dash:not([hidden]),#profile:not([hidden]),#directory .topline,.empty{
+   animation:cc-enter .34s var(--ease-out) backwards
+ }
+ #grid article{transition:box-shadow .26s,transform .28s var(--ease-out),border-color .24s}
+ .cover img{transition:transform .55s var(--ease-out)}
+ .storecard,.stats>div{transition:translate .28s var(--ease-out),box-shadow .22s}
+ button,a.whatsapp{transition:scale .16s var(--ease-out),background-color .18s,color .18s,box-shadow .18s,translate .18s}
+ button:active:not(:disabled),a.whatsapp:active{scale:.956}
+ .save.chosen:after{
+   position:absolute;content:"";inset:1px;border:2px solid #ff90c0;border-radius:50%;
+   pointer-events:none;animation:cc-heart-ring .42s ease-out forwards
+ }
+ dialog[open]{animation:cc-modal .26s var(--ease-out) backwards}
+ dialog[open]::backdrop{animation:cc-dim .22s ease-out backwards}
+ .product-info>*{animation:cc-enter .32s var(--ease-out) .05s backwards}
+ .product-info .detailcart{animation-delay:.1s}
+ .receipt-mark circle,.receipt-mark path{stroke-dasharray:1;animation:cc-ink .38s ease-out .1s backwards}
+ .receipt-mark path{animation-delay:.4s;animation-duration:.26s}
+}
+@media screen and (prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine){
+ .storecard:hover,.stats>div:hover{translate:0 -3px;box-shadow:0 10px 20px #0b214114}
+ .actions button:hover,.purchase button:hover,.primary:hover,.whatsapp:hover{translate:0 -2px;box-shadow:0 5px 14px #c318572b}
+ .save:hover{scale:1.09}
+ #grid article:hover{transform:translateY(-4px)}
+ #grid article:hover .cover img{transform:scale(1.06)}
+ .brand svg{transition:rotate .3s var(--ease-out)}
+ .brand:hover svg{rotate:-9deg}
+}
+@media print{
+ .cart-flight,.receipt-mark{display:none!important}
+}
+@media screen and (min-width:1181px) and (min-height:620px){
+ header{position:sticky;top:0;z-index:20}
+ html{scroll-padding-top:94px}
+}

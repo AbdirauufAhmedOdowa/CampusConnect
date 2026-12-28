@@ -16,10 +16,19 @@ function request(url,init={}){
  }
  return worker.fetch(new Request(origin+url,{...init,headers}),{DB})
 }
-async function ui(){
+async function ui(motion){
  const html=await (await request('/')).text();
  const win=new JSDOM(html,{url:origin,runScripts:'outside-only'}).window;
  win.scrollTo=()=>{};
+ if(motion){
+  win.matchMedia=q=>({get matches(){return q.includes('no-preference')&&motion.enabled}});
+  win.Element.prototype.animate=function(){
+   motion.calls++;
+   const effect={finished:Promise.resolve()};
+   queueMicrotask(()=>effect.onfinish?.());
+   return effect;
+  };
+ }
  Object.defineProperty(win.document,'hidden',{value:false});
  win.setInterval=(fn,ms)=>{assert.equal(ms,30000);win.tick=fn};
  win.HTMLDialogElement.prototype.showModal=function(){this.open=true};
@@ -91,15 +100,25 @@ await c.click('#changePassword');
 await c.win.tick();
 assert.ok(c.$('#passwordForm'));
 await c.click('#close');
-const t=await ui();
+const motion={enabled:false,calls:0};
+const t=await ui(motion);
+const initialCard=t.$('[data-save="2"]').closest('article');
 await t.click('[data-save="2"]');
+assert.equal(t.$('[data-save="2"]').closest('article'),initialCard);
+assert.equal(motion.calls,0);
+assert.equal(t.$('[data-save="2"]').getAttribute('aria-pressed'),'true');
+motion.enabled=true;
 await t.click('[data-page="saved"]');
 assert.equal(t.win.document.querySelectorAll('#grid article').length,1);
 await t.click('[data-save="2"]');
 assert.equal(t.win.document.querySelectorAll('#grid article').length,0);
 await t.click('[data-page="browse"]');
 await t.click('[data-save="3"]');
+assert.ok(motion.calls>0);
+motion.enabled=false;
+const callsBeforeAdd=motion.calls;
 for(const id of [1,2,3])await t.click('[data-add="'+id+'"]');
+assert.equal(motion.calls,callsBeforeAdd);
 await t.click('[data-page=cart]');
 assert.equal(t.$('#cartTotal').textContent,'$550.00');
 await t.click('[data-line="2"][data-qty="2"]');
