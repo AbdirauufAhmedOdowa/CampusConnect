@@ -14,6 +14,7 @@ class MarketTests(TestCase):
         self.seller = User.objects.create_user("seller", password="seller-test")
         self.buyer = User.objects.create_user("buyer", password="buyer-test")
         self.client.force_login(self.seller)
+        self.client.post("/shop/", {"name": "Book Corner"})
         self.fields = dict(title="Notebook", price="3.50", condition="Good",
                            category="Supplies", pickup="Library", description="Unused",
                            whatsapp="+12025550123")
@@ -102,8 +103,8 @@ class MarketTests(TestCase):
     def test_admin_and_guests(self):
         path = self.create()
         guest = Client()
-        self.assertEqual(guest.get(path+"photo/").status_code, 403)
-        self.assertEqual(guest.get("/api/state/").json()["items"], [])
+        self.assertEqual(guest.get(path+"photo/").status_code, 200)
+        self.assertEqual(guest.get("/api/state/").json()["items"][0]["whatsapp"], "")
         guest.force_login(self.buyer)
         guest.post(path+"buy/")
         admin = Client()
@@ -131,6 +132,34 @@ class MarketTests(TestCase):
         self.assertEqual(c.post("/account/logout/").status_code, 403)
         self.assertEqual(c.post("/account/logout/", HTTP_X_CSRFTOKEN=c.cookies["csrftoken"].value).status_code, 200)
 
+    def test_public_shop_and_permissions(self):
+        path = self.create()
+        guest = Client()
+        self.assertEqual(guest.post("/shop/", {"name":"Shop"}).status_code, 403)
+        data = guest.get("/api/state/").json()
+        self.assertEqual(data["items"][0]["shopId"], data["shops"][0]["id"])
+        self.assertNotIn("owner", data["shops"][0])
+        self.assertFalse(data["members"] or data["deals"])
+        self.assertEqual(guest.post(path+"buy/").status_code, 403)
+        self.buyer.email = "buyer@example.com"
+        self.buyer.save()
+        guest.force_login(self.buyer)
+        self.assertEqual(guest.post("/items/new/", self.fields).status_code, 403)
+        self.assertEqual(guest.post("/shop/", {"name":"book corner"}).status_code, 409)
+        self.assertEqual(guest.post("/shop/", {"name":"Supplies"}).status_code, 200)
+        self.assertEqual(guest.post("/shop/", {"name":"My renamed shop"}).status_code, 200)
+        self.assertEqual(guest.post(path+"buy/").status_code, 200)
+        order = self.client.get("/api/state/").json()["deals"][0]
+        self.assertEqual(order["contact"], self.buyer.email)
+        self.assertNotIn("sellerId", order)
+        self.client.post("/deals/%s/complete/" % order["id"])
+        self.assertEqual(Client().get(path+"photo/").status_code, 404)
+        guest.force_login(User.objects.create_superuser("boss", password="strongpw"))
+        stats = guest.get("/api/state/").json()
+        self.assertEqual(len(stats["shops"]), 2)
+        self.assertEqual(stats["deals"][0]["sellerId"], self.seller.pk)
+        self.assertEqual(stats["deals"][0]["buyerId"], self.buyer.pk)
+
     def test_seed(self):
         for _ in range(2):
             call_command("seed")
@@ -150,6 +179,6 @@ class DiscoveryTests(TestCase):
         call_command("seed")
         page = self.client.get("/", secure=True)
         self.assertContains(page, 'rel="canonical" href="https://testserver/"')
-        self.assertNotContains(page, 'Introduction to Algorithms')
-        self.assertContains(page, 'id="entry"')
+        self.assertContains(page, 'Introduction to Algorithms')
+        self.assertContains(page, 'id="grid"')
         self.assertContains(page, 'Student Marketplace in Mogadishu')

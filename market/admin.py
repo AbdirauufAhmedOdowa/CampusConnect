@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Listing, Deal
+from .models import Listing, Deal, Shop
 
 
 @admin.register(Listing)
@@ -22,3 +22,10 @@ class DealAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(Shop)
+class ShopAdmin(admin.ModelAdmin):
+    list_display = ("name", "owner", "created")
+    search_fields = ("name", "owner__email")
+    readonly_fields = ("created",)

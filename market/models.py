@@ -46,3 +46,17 @@ class Deal(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.status})"
+
+
+class Shop(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="shop")
+    name = models.CharField(max_length=60, unique=True)
+    description = models.CharField(max_length=240, blank=True)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(models.functions.Lower("name"), name="unique_shop_lower")]
+
+    def __str__(self):
+        return self.name

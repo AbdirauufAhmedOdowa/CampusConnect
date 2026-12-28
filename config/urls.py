@@ -8,6 +8,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("", views.home, name="home"),
     path("account/<str:action>/", views.account),
+    path("shop/", views.shop),
     path("api/state/", views.state),
     path("deals/<int:pk>/<str:action>/", views.deal_action),
     path("members/<int:pk>/toggle/", views.toggle),

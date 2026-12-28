@@ -14,7 +14,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import ensure_csrf_cookie
 from .forms import ListingForm
-from .models import Listing, Deal
+from .models import Listing, Deal, Shop
 
 
 def fail(message, status=400):
@@ -26,41 +26,78 @@ def display(user):
 
 
 def payload(user):
-    data = dict(items=[], deals=[], members=[], user="", admin=False, email="",
+    signed = user.is_authenticated
+    admin = signed and user.is_superuser
+    uid = user.pk if signed else None
+    data = dict(items=[], shops=[], deals=[], members=[], user="", admin=admin, email="",
                 categories=Listing.CATEGORIES, conditions=Listing.CONDITIONS)
-    if not user.is_authenticated:
-        return data
-    admin = user.is_superuser
-    data.update(user=display(user), email=user.email, admin=admin)
-    saved = set(user.saved.values_list("pk", flat=True))
-    deals = Deal.objects.select_related("buyer", "seller")
-    if admin:
-        data["members"] = [
-            dict(id=u.pk, name=display(u), email=u.email, date=u.date_joined.isoformat(),
-                 active=u.is_active, admin=u.is_superuser)
-            for u in User.objects.exclude(password__startswith="!").order_by("-date_joined")
-        ]
-    else:
-        deals = deals.filter(Q(buyer=user) | Q(seller=user))
-    for d in deals:
-        data["deals"].append(dict(id=d.pk, listing=d.listing_id, title=d.title, price=str(d.price),
-            date=d.created.isoformat(), buyer=display(d.buyer), seller=display(d.seller),
-            status=d.status, buying=d.buyer_id == user.pk, selling=d.seller_id == user.pk))
+    saved = set()
+    if signed:
+        data.update(user=display(user), email=user.email)
+        saved = set(user.saved.values_list("pk", flat=True))
+        deals = Deal.objects.select_related("buyer", "seller")
+        if admin:
+            data["members"] = [
+                dict(id=u.pk, name=display(u), email=u.email, date=u.date_joined.isoformat(),
+                     active=u.is_active, admin=u.is_superuser)
+                for u in User.objects.exclude(password__startswith="!").order_by("-date_joined")
+            ]
+        else:
+            deals = deals.filter(Q(buyer=user) | Q(seller=user))
+        for d in deals:
+            order = dict(id=d.pk, listing=d.listing_id, title=d.title, price=str(d.price),
+                         date=d.created.isoformat(), buyer=display(d.buyer), seller=display(d.seller),
+                         status=d.status, buying=d.buyer_id == uid, selling=d.seller_id == uid)
+            if admin or d.seller_id == uid:
+                order["contact"] = d.buyer.email
+            if admin:
+                order.update(sellerId=d.seller_id, buyerId=d.buyer_id)
+            data["deals"].append(order)
+
+    stores = {}
+    for shop in Shop.objects.select_related("owner"):
+        if not admin and not shop.owner.is_active:
+            continue
+        store = dict(id=str(shop.pk), name=shop.name, description=shop.description,
+                     mine=shop.owner_id == uid, active=shop.owner.is_active)
+        if admin:
+            store.update(owner=shop.owner_id, date=shop.created.isoformat())
+        stores[shop.owner_id] = store
+    data["shops"] = list(stores.values())
     busy = set(Deal.objects.filter(status__in=["Pending", "Completed"]).values_list("listing_id", flat=True))
     for item in Listing.objects.select_related("seller").defer("photo"):
-        owner = item.seller_id == user.pk
-        if not admin and not owner and (item.sold or not item.seller.is_active):
+        owner = item.seller_id == uid
+        available = item.seller.is_active and not item.sold
+        if not admin and not owner and not available:
             continue
+        store = stores.get(item.seller_id, {})
         data["items"].append({
             "id": item.pk, "title": item.title, "price": str(item.price),
-            "condition": item.condition, "category": item.category,
+            "condition": item.condition, "category": item.category, "visible": available,
             "description": item.description, "pickup": item.pickup, "locked": item.pk in busy,
-            "seller": display(item.seller), "mine": owner, "saved": item.pk in saved,
-            "sold": item.sold, "date": item.created.isoformat(),
-            "whatsapp": item.whatsapp, "sample": bool(item.sample_image),
+            "seller": store.get("name", "Campus sample"), "shopId": store.get("id", ""),
+            "mine": owner, "saved": item.pk in saved, "sold": item.sold,
+            "date": item.created.isoformat(), "whatsapp": item.whatsapp if signed else "",
+            "sample": bool(item.sample_image),
             "image": static(item.sample_image) if item.sample_image else reverse("photo", args=[item.pk]),
         })
     return data
+
+
+@require_POST
+def shop(request):
+    if not request.user.is_authenticated:
+        return fail("Sign in to open a shop.", 403)
+    name = " ".join(request.POST.get("name", "").split())
+    description = request.POST.get("description", "").strip()
+    if not 2 <= len(name) <= 60 or len(description) > 240:
+        return fail("Use a shop name of 2–60 characters and a description under 241 characters.")
+    try:
+        with transaction.atomic():
+            Shop.objects.update_or_create(owner=request.user, defaults=dict(name=name, description=description))
+    except IntegrityError:
+        return fail("That shop name is already taken.", 409)
+    return JsonResponse({"ok": True})
 
 
 @never_cache
@@ -79,8 +116,6 @@ def state(request):
 @never_cache
 @require_GET
 def photo(request, pk):
-    if not request.user.is_authenticated:
-        return fail("Sign in first.", 403)
     item = get_object_or_404(Listing, pk=pk, photo__isnull=False)
     if not request.user.is_superuser and item.seller_id != request.user.pk and (item.sold or not item.seller.is_active):
         return fail("Photo unavailable.", 404)
@@ -151,6 +186,8 @@ def save_item(request, instance=None):
 def create(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Please log in."}, status=403)
+    if not Shop.objects.filter(owner=request.user).exists():
+        return fail('Open your shop first.', 403)
     return save_item(request)
 
 

@@ -11,51 +11,48 @@
   <meta property="og:title" content="CampusConnect | Student Marketplace in Mogadishu">
   <meta property="og:type" content="website">
   <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}/">
-  <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'img/campus.webp' %}">
-  <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
-  <link rel="stylesheet" href="{% static 'market.css' %}?v=6">
-  <link rel="stylesheet" href="{% static 'dashboard.css' %}?v=6">
+  <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'img/gear.webp' %}">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"CampusConnect","url":"{{ request.scheme }}://{{ request.get_host }}/"}</script>
+  <link rel="stylesheet"  href="{% static 'vendor/bootstrap.min.css' %}">
+  <link rel="stylesheet" href="{% static 'market.css' %}?v=12">
+  <link rel="stylesheet" href="{% static 'dashboard.css' %}?v=12">
 </head>
-<body class="guest">
+<body>
 <header>
   <div class="wrap bar">
-    <a class="brand" href="/" aria-label="CampusConnect home"><i data-lucide="graduation-cap"></i>Campus<span>Connect</span></a>
-    <nav>
-      <button data-page="dashboard"><i data-lucide="layout-grid"></i>Dashboard</button>
-      <button data-page="browse" class="active"><i data-lucide="store"></i>Browse</button>
+    <a class="brand" href="/" aria-label="CampusConnect home"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><path fill="#e92d73" d="M6 12h28l3 21q0 4-4 4H7q-4 0-4-4z"/><path stroke="#122445" stroke-width="3" d="M13 14v-3a7 7 0 0114 0v3" fill="none"/><path fill="white" d="m8 22 12-5 12 5-12 5zM13 26v4q7 5 14 0v-4l-7 3z"/><path stroke="white" d="M31 22v6"/></svg>Campus<span>Connect</span></a>
+    <nav aria-label="Main">
+      <button data-page="browse" class="active">Marketplace</button>
+      <button data-page="shops">Shops</button>
       <button data-page="saved"><i data-lucide="heart"></i>Saved</button>
-      <button data-page="mine"><i data-lucide="package"></i>My listings</button>
+      <button data-page="dashboard" hidden>Dashboard</button>
       <button data-page="admin" hidden>Admin</button>
     </nav>
-    <div class="guestActions"><button id="signTab">Sign in</button><button id="joinTab" class="primary">Sign up</button></div>
     <div class="actions">
-      <button id="account">Log in</button>
-      <button class="primary" id="sell"><i data-lucide="plus"></i>Sell an item</button>
+      <button id="account">Sign in</button>
+      <button id="joinTab">Sign up</button>
+      <button class="primary" id="sell"><i data-lucide="store"></i><span>Open a shop</span></button>
     </div>
   </div>
 </header>
-<section class="authPage wrap" id="gate">
-  <div class="poster">
-    <div><h1>Buy and sell<br>on campus.</h1><p>Trade textbooks, tech and everyday essentials with other students in Mogadishu.</p></div>
-    <img src="{% static 'img/campus.webp' %}" alt="Two students exchanging books on campus">
-  </div>
-  <div id="entry"></div>
-</section>
 <main class="wrap" id="market">
   <section id="dash" hidden></section>
+  <section id="directory" hidden></section>
   <section id="shop">
   <section class="hero" id="hero">
-    <img src="{% static 'img/campus.webp' %}" alt="">
+    <img src="{% static 'img/gear.webp' %}" alt="" fetchpriority="high">
     <div>
-      <h1>Buy and sell on campus.</h1>
-      <p>Find secondhand essentials from students in Mogadishu.</p>
+      <h1>Your campus<br>marketplace<span>.</span></h1>
+      <p>Buy and sell everyday essentials with students in Mogadishu.</p>
       <form id="search" role="search">
         <i data-lucide="search"></i>
-        <input type="search" id="query" aria-label="Search listings" placeholder="Search for books, laptops, and more…">
+        <input type="search" id="query" aria-label="Search listings" placeholder="Search for books, laptops and more">
         <button class="primary">Search</button>
       </form>
     </div>
   </section>
+  <div id="profile" hidden></div>
+
   <div id="categories" role="group" aria-label="Categories"></div>
   <div class="heading">
     <h2 id="title">Latest listings</h2>
@@ -69,7 +66,7 @@
     </label>
   </div>
   <div id="grid" aria-live="polite">
-    {% for item in data.items %}{% if not item.sold %}
+    {% for item in data.items %}{% if item.visible %}
     <article>
       <div class="cover"><img src="{{ item.image }}" alt="{{ item.title }}"></div>
       <div class="line"><strong>{{ item.title }}</strong><span class="price">${{ item.price }}</span></div>
@@ -84,6 +81,6 @@
 <div id="toast" role="status" hidden></div>
 {{ data|json_script:"initial" }}
 <script src="{% static 'vendor/icons.js' %}"></script>
-<script src="{% static 'market.js' %}?v=6"></script>
+<script src="{% static 'market.js' %}?v=12"></script>
 </body>
 </html>
