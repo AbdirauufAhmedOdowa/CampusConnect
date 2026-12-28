@@ -1,0 +1,1 @@
+ALTER TABLE members ADD COLUMN temporary_until INTEGER NOT NULL DEFAULT 0;

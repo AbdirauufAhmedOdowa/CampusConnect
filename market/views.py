@@ -1,9 +1,10 @@
 import json
 import uuid
+from pathlib import Path
 import re
 
-from django.contrib.auth import login, logout
-from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.contrib.auth import login, logout, update_session_auth_hash
+from django.contrib.auth.forms import AuthenticationForm, UserCreationForm, PasswordChangeForm
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -145,7 +146,10 @@ def home(request, pk=None):
         product = next((i for i in data["items"] if i["id"] == pk and i["visible"]), None)
         if not product:
             return HttpResponse("Listing no longer available.", status=404)
-    return render(request, "market.html", {"data": data, "product": product})
+    static_dir = Path(__file__).resolve().parent / "static"
+    version = max((static_dir / name).stat().st_mtime_ns
+                  for name in ("market.css", "dashboard.css", "market.js"))
+    return render(request, "market.html", {"data": data, "product": product, "asset_version": version})
 
 
 @never_cache
@@ -176,6 +180,19 @@ def account(request, action):
         number = normalize_phone(request.POST.get("whatsapp", ""))
         if not number:
             return fail(PHONE_ERROR)
+    if action == "password":
+        if not request.user.is_authenticated:
+            return fail("Sign in first.", 403)
+        new = request.POST.get("new_password1", "")
+        if (not 12 <= len(new) <= 128 or not re.search(r"[A-Za-z]", new)
+                or not re.search(r"[0-9]", new) or new == request.POST.get("old_password")):
+            return fail("Choose a new password of 12–128 characters including letters and numbers.")
+        form = PasswordChangeForm(request.user, request.POST)
+        if not form.is_valid():
+            return fail(str(next(iter(form.errors.values()))[0]))
+        member = form.save()
+        update_session_auth_hash(request, member)
+        return JsonResponse({"ok": True})
     if action == "profile":
         if not request.user.is_authenticated:
             return fail("Sign in first.", 403)

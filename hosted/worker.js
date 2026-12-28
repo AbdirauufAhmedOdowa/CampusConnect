@@ -44,6 +44,39 @@ function normalizePhone(raw){
  if(n.startsWith('+252')&&!/^\+252[1-9][0-9]{8}$/.test(n))return '';
  return /^\+[1-9][0-9]{7,14}$/.test(n)?n:'';
 }
+// A one-time rotation is provisioned privately by the deployment owner.
+// It only matches the previous salt of one existing administrator. Nothing
+// from the HTTP request can choose an account, credentials or permissions.
+async function rotateOwner(db,config){
+ const {owner,previous,salt,hash}=JSON.parse(config);
+ if(!owner||!previous||!salt||!/^[a-f0-9]{64}$/.test(hash))throw Error('Invalid rotation settings');
+ await db.batch([
+  db.prepare(`DELETE FROM sessions WHERE owner=? AND EXISTS (
+     SELECT 1 FROM members WHERE id=? AND admin=1 AND active=1 AND salt=?)`)
+   .bind(owner,owner,previous),
+  db.prepare(`UPDATE members SET salt=?,password_hash=?,temporary_until=?
+     WHERE id=? AND admin=1 AND active=1 AND salt=?`)
+   .bind(salt,hash,Date.now()+2*60*60*1000,owner,previous)
+ ]);
+}
+async function changePassword(db,member,data,old){
+ const password=String(data.get('new_password1')||'');
+ if(password!==data.get('new_password2'))return error('Passwords do not match.');
+ if(password===old||password.length<12||password.length>128||!/[a-z]/i.test(password)||
+    !/\d/.test(password)||password.toLowerCase().includes('password')||password.toLowerCase()===member.email.toLowerCase())
+    return error('Choose a new password of 12–128 characters including letters and numbers.');
+ const salt=random();
+ const hash=await hashPassword(password,salt);
+ const result=await db.batch([
+  db.prepare('UPDATE members SET salt=?,password_hash=?,temporary_until=0 WHERE id=? AND active=1 AND salt=? AND (temporary_until=0 OR temporary_until>?)')
+    .bind(salt,hash,member.id,member.salt,Date.now()),
+  db.prepare('DELETE FROM sessions WHERE owner=? AND EXISTS (SELECT 1 FROM members WHERE id=? AND salt=?)')
+    .bind(member.id,member.id,salt)
+ ]);
+ if(!result[0].meta.changes)return error('Sign in again to change your password.',409);
+ return createSession(db,member.id,salt);
+}
+
 async function account(request,db,action){
  const data=await request.formData();
  const email=String(data.get('email')||'').trim().toLowerCase();
@@ -53,7 +86,7 @@ async function account(request,db,action){
  if(!password||password.length>128)return error('Check your password.');
  const ip=request.headers.get('cf-connecting-ip');
  if(!await allowed(db,'auth:'+email,12)||ip&&!await allowed(db,'ip:'+ip,100))return error('Too many attempts. Try again in ten minutes.',429);
- let id;
+ let id,loginSalt;
  if(register){
   const number=normalizePhone(data.get('whatsapp'));
   if(!number)return error(phoneError);
@@ -62,21 +95,33 @@ async function account(request,db,action){
   if(password!==data.get('password2'))return error('Passwords do not match.');
   if(password.length<8||/^\d+$/.test(password)||['password','password1','password123',email].includes(password.toLowerCase()))return error('Choose a stronger password with at least 8 characters.');
   id=crypto.randomUUID();
-  const salt=random();
+  const salt=loginSalt=random();
   const result=await db.prepare('INSERT OR IGNORE INTO members(id,email,name,salt,password_hash,created,whatsapp) VALUES(?,?,?,?,?,?,?)').bind(id,email,name,salt,await hashPassword(password,salt),now(),number).run();
   if(!result.meta.changes)return error('Email already registered. Sign in instead.');
  }else{
-  const m=await db.prepare('SELECT id,salt,password_hash,active FROM members WHERE email=?').bind(email).first();
+  const m=await db.prepare('SELECT id,email,salt,password_hash,active,temporary_until FROM members WHERE email=?').bind(email).first();
+  if(m?.temporary_until&&!await allowed(db,'recovery:'+m.id,5))return error('Try again in ten minutes.',429);
   const value=await hashPassword(password,m?.salt||random());
   if(!m?.active||value!==m.password_hash)return error('Email or password is incorrect, or the account is inactive.',403);
+  if(m.temporary_until){
+   if(m.temporary_until<=Date.now())return error('Temporary password expired. Request a new reset from the site owner.',403);
+   if(!data.has('new_password1'))return response({mustChange:true});
+   return changePassword(db,m,data,password);
+  }
   id=m.id;
+  loginSalt=m.salt;
  }
+ return createSession(db,id,loginSalt);
+}
+async function createSession(db,id,salt){
  const ticket=random();
- await db.batch([
+ const issued=await db.batch([
   db.prepare('DELETE FROM sessions WHERE expires<=?').bind(Date.now()),
   db.prepare('DELETE FROM limits_cc WHERE expires<=?').bind(Math.floor(Date.now()/600000)),
-  db.prepare('INSERT INTO sessions(digest,owner,expires) VALUES(?,?,?)').bind(await digest(ticket),id,Date.now()+86400000)
+  db.prepare('INSERT INTO sessions(digest,owner,expires) SELECT ?,id,? FROM members WHERE id=? AND active=1 AND salt=? AND temporary_until=0')
+   .bind(await digest(ticket),Date.now()+86400000,id,salt)
  ]);
+ if(!issued[2].meta.changes)return error('Sign in again.',403);
  return response({ticket});
 }
 async function marketState(db,member){
@@ -169,6 +214,7 @@ async function route(request,env){
  const {pathname:path,origin}=new URL(request.url);
  const db=env.DB;
  const get=request.method==='GET'||request.method==='HEAD';
+ if(env.OWNER_ROTATION&&(path==='/'||path==='/account/login/'))await rotateOwner(db,env.OWNER_ROTATION);
  if(get){
   if(path==='/robots.txt')return new Response('User-agent: *\nAllow: /\nDisallow: /account/\nDisallow: /api/\nSitemap: '+origin+'/sitemap.xml\n',{headers:{'content-type':'text/plain; charset=utf-8'}});
   const product=path.match(/^\/product\/(\d+)\/$/);
@@ -180,7 +226,7 @@ async function route(request,env){
   }
   if(Object.hasOwn(assets,path)){
    const [type,encoded]=assets[path];
-   return new Response(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),{headers:{'Content-Type':type,'Cache-Control':'public,max-age=300'}});
+   return new Response(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),{headers:{'Content-Type':type,'Cache-Control':/\.(css|js)$/.test(path)?'no-cache, must-revalidate':'public,max-age=300'}});
   }
   if(path==='/')return homepage(origin,db);
  }else{
@@ -191,7 +237,7 @@ async function route(request,env){
  }
  const ticket=request.headers.get('x-cc-session')||'';
  const token=/^[a-f0-9]{64}$/.test(ticket)?await digest(ticket):'';
- const m=token?await db.prepare('SELECT m.id,m.name,m.email,m.whatsapp,m.admin FROM members m JOIN sessions s ON s.owner=m.id WHERE s.digest=? AND s.expires>? AND m.active=1').bind(token,Date.now()).first():null;
+ const m=token?await db.prepare('SELECT m.id,m.name,m.email,m.whatsapp,m.admin FROM members m JOIN sessions s ON s.owner=m.id WHERE s.digest=? AND s.expires>? AND m.active=1 AND m.temporary_until=0').bind(token,Date.now()).first():null;
  if(get&&path==='/api/state/')return response(await marketState(db,m));
  if(!get&&path==='/account/logout/'){
   await db.prepare('DELETE FROM sessions WHERE digest=?').bind(token).run();
@@ -209,6 +255,14 @@ async function route(request,env){
  }
  if(!m)return error('Sign in again to continue.',403);
  if(path==="/checkout/")return checkout(request,db,m);
+ if(path==='/account/password/'){
+  if(!await allowed(db,'change:'+m.id,6))return error('Try again in ten minutes.',429);
+  const data=await request.formData();
+  const old=String(data.get('old_password')||'');
+  const member=await db.prepare('SELECT id,email,salt,password_hash FROM members WHERE id=? AND active=1 AND temporary_until=0').bind(m.id).first();
+  if(!member||!old||old.length>128||await hashPassword(old,member.salt)!==member.password_hash)return error('Current password is incorrect.',403);
+  return changePassword(db,member,data,old);
+ }
  if(path==='/account/profile/'){
   const form=await request.formData();
   const number=normalizePhone(form.get('whatsapp'));

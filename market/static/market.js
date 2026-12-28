@@ -400,17 +400,97 @@ function sessionHeaders(){
     const ticket=state.hosted && sessionStorage.getItem('cc_session');
     return {'X-Campus-Request':'1',...(ticket?{'X-CC-Session':ticket}:{})};
 }
-async function refresh(){
-    const res=await fetch('/api/state/',{cache:'no-store',headers:sessionHeaders()});
-    const next=await res.json();
-    if (!res.ok) throw Error(next.error||'Please try again.');
+let refreshSerial=0, readingDashboard=false, lastRead=new Date();
+function syncLabel(){
+    const label=$('#syncLabel');
+    if(label)label.textContent='Auto · 30s  /  Updated '+lastRead.toLocaleTimeString([],{
+        hour:'2-digit',minute:'2-digit',second:'2-digit'
+    });
+}
+function useState(next){
     const wasSigned=!!state.user;
     state=next;
-    if(!state.user) {
+    lastRead=new Date();
+    if(!state.user){
         sessionStorage.removeItem('cc_session');
         if(wasSigned)location.replace('/');
     }
 }
+async function readState(){
+    const res=await fetch('/api/state/',{cache:'no-store',headers:sessionHeaders()});
+    const next=await res.json();
+    if(!res.ok)throw Error(next.error||'Please try again.');
+    return next;
+}
+async function refresh(){
+    ++refreshSerial;
+    useState(await readState());
+}
+function dashboardVisible(){
+    return ['admin','dashboard','seller'].includes(page)&&state.user&&!dialog.open&&!document.hidden;
+}
+async function syncDashboard(manual=false){
+    if(readingDashboard||(!manual&&!dashboardVisible()))return;
+    readingDashboard=true;
+    const startPage=page,serial=refreshSerial;
+    try{
+        const next=await readState();
+        if(serial!==refreshSerial||page!==startPage||dialog.open||(!manual&&!dashboardVisible()))return;
+        const same=JSON.stringify(state)===JSON.stringify(next);
+        if(!next.user||next.email!==state.email){
+            location.replace('/');
+            return;
+        }
+        if(!manual&&document.activeElement?.matches('input:focus,select:focus,textarea:focus'))return;
+        useState(next);
+        if(same&&!manual){syncLabel();return}
+        if((page==='admin'&&!state.admin)||(page==='seller'&&!myShop()))return go('dashboard');
+        const filter=$('#filterUser')?.value;
+        header();
+        dashboard();
+        if(filter&&$('#filterUser')){
+            $('#filterUser').value=filter;
+            $('#filterUser').dispatchEvent(new Event('input'));
+        }
+    }catch(e){
+        if($('#syncLabel'))$('#syncLabel').textContent='Offline · retrying';
+        if(manual)notify(e.message);
+    }finally{readingDashboard=false}
+}
+function updatePassword(loginData=null,resume=null){
+    const reset=!!loginData;
+    openPanel(`<h2 id="dialogtitle">${reset?'Set a new password':'Change password'}</h2>
+        <p>${reset?'Your temporary password worked. Create your private password to continue.':'Changing your password signs you out of other sessions.'}</p>
+        <form id="passwordForm">
+        ${reset?'':'<label>Current password<input class="form-control" type="password" name="old_password" autocomplete="current-password" maxlength="128" required></label>'}
+        <label>New password<input class="form-control" type="password" name="new_password1" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+        <small>Use at least 12 characters with letters and numbers.</small>
+        <label>Confirm new password<input class="form-control" type="password" name="new_password2" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+        <button class="primary">${reset?'Save and sign in':'Save password'}</button></form>`);
+    $('#passwordForm').onsubmit=async e=>{
+        e.preventDefault();
+        const button=e.target.querySelector('button');
+        const data=new FormData(e.target);
+        if(data.get('new_password1')!==data.get('new_password2'))return report(Error('Passwords do not match.'));
+        if(reset){
+            data.set('email',loginData.get('email'));
+            data.set('password',loginData.get('password'));
+        }
+        button.disabled=true;
+        try{
+            const result=await post(reset?'/account/login/':'/account/password/',data);
+            if(reset&&!result.ticket)throw Error('Please sign in again.');
+            loginData=null;
+            await refresh();
+            if(reset)await mergeGuest();
+            dialog.close();
+            go(reset&&state.admin?'admin':page);
+            if(resume)resume();
+            notify('Password updated');
+        }catch(error){report(error);button.disabled=false}
+    };
+}
+
 function auth(mode='login',resume){
     const signup=mode==='register';
     openPanel('<div id="entry"></div>');
@@ -440,7 +520,9 @@ function auth(mode='login',resume){
         button.disabled=true;
         $('#entry .error').textContent='';
         try {
-            await post('/account/'+mode+'/',new FormData(event.target));
+            const data=new FormData(event.target);
+            const result=await post('/account/'+mode+'/',data);
+            if(result.mustChange)return updatePassword(data,resume);
             await refresh();
             if(!state.user)throw Error('Your session could not be started. Allow site storage and try again.');
             await mergeGuest();
@@ -508,11 +590,13 @@ function dashboard(){
        ['check','Items bought',completed.length],['store','Total spent',usd(value(completed))]
     ];
     const tabs=admin?['Top sellers','Shops','Accounts','Top buyers','All orders','Listings','Examples']:seller?['Orders','Products','Sales']:['My orders','Purchases','Receipts','Examples'];
+    if(typeof syncDashboard==='function'&&!section)section=sessionStorage.getItem('cc_tab_'+page)||'';
     if(!tabs.includes(section))section=tabs[0];
+    if(typeof syncDashboard==='function')sessionStorage.setItem('cc_tab_'+page,section);
     const heading=admin?'Admin dashboard':seller?store.name:'Hi, '+state.user;
     const sub=admin?'Marketplace overview':seller?'Seller dashboard':state.email||'Buyer dashboard';
     $('#dash').innerHTML=`<div class="topline"><div><p class="kicker">${esc(sub)}</p><h1>${esc(heading)}</h1></div>
-       <div class="tools"><button class="soft" id="reload">Refresh</button>
+       <div class="tools">${typeof syncDashboard==='function'?'<small id="syncLabel" class="kicker"></small>':''}<button class="soft" id="reload">Refresh</button>
        ${seller?'<button class="soft" id="editStore">Edit shop</button><button class="soft" id="visit">View shop</button><button class="primary" id="product">Add product</button>':
        admin?shareButton('','Copy public link'):'<button class="primary" id="manage">'+(store?'Manage shop':'Open a shop')+'</button>'}</div></div>
        ${!state.whatsapp?'<div class="promptPhone">Add a WhatsApp number to trade on CampusConnect. <button id="addPhone" class="textlink">Add number</button></div>':''}
@@ -520,7 +604,10 @@ function dashboard(){
        <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" class="${section===t?'on':''}">${t}${['Orders','My orders','All orders'].includes(t)&&pending?' ('+pending+')':''}</button>`).join('')}</div>
        <div id="dataTable"></div>`;
     if($('#addPhone'))$('#addPhone').onclick=()=>editPhone();
-    $('#reload').onclick=()=>navigate(page);
+    if(typeof syncDashboard==='function'){
+        syncLabel();
+        $('#reload').onclick=()=>syncDashboard(true);
+    }else $('#reload').onclick=()=>navigate(page);
     if(seller){
         $('#editStore').onclick=editShop;
         $('#visit').onclick=()=>go('shop/'+store.id);
@@ -640,10 +727,11 @@ function accountPanel(){
        ${shareButton('','Copy public link')}</div>
        <div class="buttons">${state.admin?'<button class="primary" id="manageSite">Admin dashboard</button>':''}
        ${state.admin&&!state.hosted?'<a href="/admin/" class="soft">Django admin</a>':''}
-       <button id="out" class="soft">${icons['log-out']} Sign out</button></div>
+       <button id="changePassword" class="soft">Change password</button><button id="out" class="soft">${icons['log-out']} Sign out</button></div>
        ${state.canClaim?'<button class="switch" id="claim">Activate admin access</button>':''}`);
     $('#phone').onclick=()=>editPhone();
     if($('#manageSite'))$('#manageSite').onclick=()=>navigate('admin');
+    $('#changePassword').onclick=()=>updatePassword();
     $('#out').onclick=async()=>{
         try {await post('/account/logout/');sessionStorage.removeItem('cc_session');location.replace('/')}catch(e){report(e)}
     };
@@ -682,6 +770,9 @@ async function start(){
         if(/^product\/[0-9]+$/.test(target)){go('browse');showProduct(target.slice(8))}
         else go(target||'browse');
     });
+    window.setInterval(()=>syncDashboard(),30000);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncDashboard()});
+    window.addEventListener('pageshow',e=>{if(e.persisted)syncDashboard()});
     const initial=location.hash.slice(1)||location.pathname.slice(1).replace(/\/$/,'');
     if(/^product\/[0-9]+$/.test(initial)){
         go('browse');

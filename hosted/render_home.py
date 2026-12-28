@@ -14,6 +14,6 @@ from django.test import RequestFactory
 
 request = RequestFactory().get("/", secure=True)
 data = dict(items=[], shops=[], deals=[], members=[], user="", admin=False, email="", categories=[], conditions=[])
-html = render_to_string("market.html", {"data": data}, request=request)
+html = render_to_string("market.html", {"data": data, "asset_version": "%%BUILD%%"}, request=request)
 html = "\n".join(line.rstrip() for line in html.splitlines()) + "\n"
 (root / "home.html").write_text(html, encoding="utf-8")

@@ -212,6 +212,16 @@ class MarketTests(TestCase):
         self.assertNotContains(Client().get("/sitemap.xml"), path)
         self.assertEqual(Client().get(path).status_code, 404)
 
+    def test_change_password(self):
+        data = dict(old_password="seller-test", new_password1="Passphrase-test-93841", new_password2="Passphrase-test-93841")
+        url = "/account/password/"
+        self.assertEqual(Client().post(url, data).status_code, 403)
+        self.assertEqual(self.client.post(url, dict(data, old_password="bad")).status_code, 400)
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.seller.refresh_from_db()
+        self.assertTrue(self.seller.check_password(data["new_password1"]))
+        self.assertTrue(self.client.get("/api/state/").json()["user"])
+
     def test_seed(self):
         for _ in range(2):
             call_command("seed")

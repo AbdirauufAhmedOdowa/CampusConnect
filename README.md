@@ -89,3 +89,11 @@ For a classroom example, add the Study Book Bundle ($25) and Wireless Headphones
 Each secondhand listing represents one item. A real cart can contain up to 50 different listings across shops. Checkout verifies current prices, active sellers and availability on the server and reserves the entire selection in a single operation. Each seller sees only their own orders. The receipt groups them for the buyer, shows their status and excludes cancelled lines from the total. It records an order, not proof of electronic payment. Practice receipts are separate and never counted as sales.
 
 To test the shared UI against a temporary Worker database, install the development dependency with npm install in hosted and run npm run test:ui. Use Node 24 or later. Run npm run build before npm test. See PHOTOS.md for photograph sources.
+
+## Refreshing CampusConnect
+
+- Launch the Windows project once with Start-Windows.bat. Keep that terminal open. Save edits in VS Code, then reload the browser. Django restarts its development process automatically for ordinary Python edits. The page requests updated CSS and JavaScript after a save. Model schema changes still require migrations, and installed package changes can require a restart.
+- Shopping activity is stored in the database immediately. Visible dashboards check for changes every 30 seconds and when the tab becomes visible again. The check waits while you edit a form. Refresh updates the active dashboard without losing the current section or search. A failing check shows a retry notice.
+- The hosted app and the local Django project use separate databases. Refreshing does not publish local files or pull new commits. Deploy the updated hosted build for public code changes. Hosted CSS and JavaScript use an automatic version based on the built assets.
+- Visitors can open the home page directly. Managers can use Sign in or the footer's Manager sign in link. Only an existing administrator can see management data. Under Account, choose Change password to replace your password and end other sessions.
+- A hosted owner password reset is an operator-only deployment change. It is restricted to an active administrator and the previous credential version. A temporary password expires in two hours and cannot issue a session before it is replaced. Keep all credentials and rotation data out of Git.

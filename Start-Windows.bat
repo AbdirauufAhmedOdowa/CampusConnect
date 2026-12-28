@@ -15,7 +15,7 @@ set "PY=.venv\Scripts\python.exe"
 "%PY%" manage.py migrate || goto failed
 "%PY%" manage.py seed || goto failed
 start "" /b powershell -NoProfile -Command "Start-Sleep -Seconds 3; Start-Process 'http://127.0.0.1:8000/'"
-"%PY%" manage.py runserver 127.0.0.1:8000 --noreload
+"%PY%" manage.py runserver 127.0.0.1:8000
 if errorlevel 1 goto failed
 exit /b 0
 :failed

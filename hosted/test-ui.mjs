@@ -20,6 +20,8 @@ async function ui(){
  const html=await (await request('/')).text();
  const win=new JSDOM(html,{url:origin,runScripts:'outside-only'}).window;
  win.scrollTo=()=>{};
+ Object.defineProperty(win.document,'hidden',{value:false});
+ win.setInterval=(fn,ms)=>{assert.equal(ms,30000);win.tick=fn};
  win.HTMLDialogElement.prototype.showModal=function(){this.open=true};
  win.HTMLDialogElement.prototype.close=function(){this.open=false};
  win.fetch=request;
@@ -78,6 +80,17 @@ await c.click('[data-member]');assert.match(c.$('.memberView').textContent,/Boug
 for(const section of ['Accounts','Top sellers','Shops','Listings','All orders','Examples'])await c.click('[data-tab="'+section+'"]');
 console.log('Verified public catalog, shops, seller registration, buyer signup during checkout, order/fulfilment, seller and admin totals, rankings and account histories.');
 
+await c.click('[data-tab="Accounts"]');
+c.$('#filterUser').value='Buyer';
+sql.exec("UPDATE members SET name='Buyer updated' WHERE name='Buyer'");
+await c.win.tick();
+assert.match(c.$('.records').textContent,/Buyer updated/);
+assert.equal(c.$('#filterUser').value,'Buyer');
+await c.click('#account');
+await c.click('#changePassword');
+await c.win.tick();
+assert.ok(c.$('#passwordForm'));
+await c.click('#close');
 const t=await ui();
 await t.click('[data-save="2"]');
 await t.click('[data-page="saved"]');
@@ -121,3 +134,17 @@ t.win.close();
 console.log('Cart, favourites, quantity, removal, checkout, print action, real and practice receipts OK');
 
 for(const user of [a,b,c])user.win.close();
+
+const ownerRow=sql.prepare("SELECT email FROM members WHERE admin=1").get();
+const tempPass=crypto.randomUUID(),freshPass=crypto.randomUUID(),tempSalt=crypto.randomUUID();
+const {pbkdf2Sync}=await import('node:crypto');
+sql.prepare("UPDATE members SET temporary_until=?,salt=?,password_hash=? WHERE admin=1").run(Date.now()+60000,tempSalt,pbkdf2Sync(tempPass,tempSalt,100000,32,"sha512").toString("hex"));
+const resetPage=await ui();
+await resetPage.click("footer [data-page=admin]");
+await resetPage.submit('#entry form',{email:ownerRow.email,password:tempPass});
+assert.ok(resetPage.$('#passwordForm'));
+assert.equal(resetPage.win.sessionStorage.getItem('cc_session'),null);
+await resetPage.submit('#passwordForm',{new_password1:freshPass,new_password2:freshPass});
+assert.match(resetPage.$('#dash').textContent,/Admin dashboard/);
+resetPage.win.close();
+console.log('Dashboard refresh, filters and temporary admin login OK');

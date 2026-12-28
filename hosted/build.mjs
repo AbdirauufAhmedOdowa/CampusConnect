@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {readFileSync as read,writeFileSync as write, readdirSync as list,cpSync as cp,mkdirSync as mkdir} from 'node:fs';
 const mime={css:'text/css',js:'text/javascript',webp:'image/webp',woff2:'font/woff2',txt:'text/plain'};
 const assets={};
@@ -9,7 +10,8 @@ function walk(dir,web='static') {
  }
 }
 walk('../market/static');
-const source=read('home.html','utf8').replaceAll('https://testserver','%%ORIGIN%%');
+const version=createHash('sha256').update(JSON.stringify(assets)).digest('hex').slice(0,16);
+const source=read('home.html','utf8').replaceAll('%%BUILD%%',version).replaceAll('https://testserver','%%ORIGIN%%');
 const data=JSON.parse(read('samples.json','utf8'));
 const keyHash=process.env.CAMPUS_OWNER_SHA256||'';
 const html=source.replace(/(<div id="grid" aria-live="polite">)[\s\S]*?(<\/div>\s*<\/section>\s*<\/main>)/,'$1%%GRID%%$2').replace(/(id="initial" type="application\/json">).+?(<\/script>)/,'$1%%DATA%%$2');
