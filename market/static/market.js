@@ -171,8 +171,8 @@ const samples=[
 ];
 const lookup=id=>state.shops.find(s=>s.id===id&&s.active)||
     samples.find(s=>s.id===id&&state.items.some(i=>i.shopId===id));
-function prepareSamples(){
-    for(const item of state.items.filter(i=>i.sample)){
+function prepareSamples(items=state.items){
+    for(const item of items.filter(i=>i.sample)){
         const store=samples.find(s=>s.categories.includes(item.category));
         if(store){item.shopId=store.id; item.seller=store.name+' · Sample shop'}
     }
@@ -262,7 +262,10 @@ function go(next){
     if(dialog.open)dialog.close();
     header();
     if(next==='mine')next='seller';
-    if(next==='owner')next='admin';
+    if(next==='owner'){section='Overview';selectedMember=''}
+    const manageShops=next==='owner/shops';
+    if(manageShops&&!state.user)return auth('login',()=>go('owner/shops'));
+    if(manageShops||next==='owner')next='admin';
     if(next==='dashboard'&&state.user)next=homeForRole();
     if(!state.user && ['seller','admin','orders','dashboard'].includes(next)){
         return auth('login',()=>go(next));
@@ -274,6 +277,7 @@ function go(next){
     viewed=next.startsWith('shop/')?lookup(next.slice(5)):null;
     if(!viewed&&next.startsWith('shop/'))next='shops';
     if(page!==next){section='';selectedMember='';reveals?.disconnect()}
+    if(manageShops&&next==='admin'){section='Shops';showRemoved=false;selectedMember=''}
     page=next;
     const isDash=['admin','seller','orders'].includes(next);
     $('#dash').hidden=!isDash;
@@ -296,17 +300,22 @@ function go(next){
         $('#profile').innerHTML=`<button class="textlink" id="allShops">All shops</button>
             <h1>${esc(viewed.name)}</h1>${viewed.categories?'<small>Sample shop</small>':''}<p>${esc(viewed.description)}</p>
             <div class="buttons">${shareButton('shop/'+viewed.id,'Copy shop link')}
+            ${state.admin?'<button class="remove-shop" id="removeViewed">Remove shop</button>':''}
             ${viewed.mine||viewed.categories?'':state.user?(!viewed.whatsapp?'<small>Contact the seller from a listing.</small>':whatsapp(viewed.whatsapp,'Hi '+viewed.name+', I found your shop on CampusConnect.','Chat on WhatsApp')):'<button id="shopChat" class="whatsapp">Chat on WhatsApp</button>'}</div>`;
         if($('#shopChat'))$('#shopChat').onclick=()=>auth('login',()=>go(page));
         $('#allShops').onclick=()=>go('shops');
+        if($('#removeViewed'))$('#removeViewed').onclick=()=>confirmAction('Remove shop',
+            'Remove “'+viewed.name+'”? '+shopWarning(viewed,!!viewed.categories), 'Remove shop',
+            '/shops/'+encodeURIComponent(viewed.id)+'/remove/','owner/shops');
     }
     render('enter');
 }
 function directory(){
     const shops=state.shops.filter(s=>s.active).concat(samples.filter(s=>state.items.some(i=>i.shopId===s.id)));
-    $('#directory').innerHTML=`<div class="topline"><h1>Campus shops</h1><button class="primary" id="openStore">${state.shopRemoved?'Shop status':myShop()?'My shop':'Open a shop'}</button></div>
+    $('#directory').innerHTML=`<div class="topline"><h1>Campus shops</h1><div class="tools">${state.admin?'<button class="remove-shop" id="manageDirectory">Remove shop</button>':''}<button class="primary" id="openStore">${state.shopRemoved?'Shop status':myShop()?'My shop':'Open a shop'}</button></div></div>
       <input id="findShop" class="form-control" placeholder="Search shops" type="search" aria-label="Search shops"><div class="shopcards"></div>`;
     $('#openStore').onclick=sell;
+    if($('#manageDirectory'))$('#manageDirectory').onclick=()=>{go('owner/shops');$('#dataTable').scrollIntoView?.({block:'start'})};
     function draw(){
         const q=$('#findShop').value.toLowerCase().trim();
         $('.shopcards').innerHTML=shops.filter(s=>(s.name+' '+s.description).toLowerCase().includes(q)).map(s=>{
@@ -566,6 +575,7 @@ async function syncDashboard(manual=false){
     try{
         const next=await readState();
         if(serial!==refreshSerial||page!==startPage||dialog.open||(!manual&&!dashboardVisible()))return;
+        prepareSamples(next.items);
         const same=JSON.stringify(state)===JSON.stringify(next);
         if(!next.user||next.email!==state.email){
             location.replace('/');
@@ -704,6 +714,10 @@ function confirmAction(title, text, label, url, destination,expectedPrice){
 }
 let shopOnly=false;
 let showRemoved=false;
+function shopWarning(s,sample){
+    return sample?'The sample shop and its practice listings will be hidden.':
+        'The shop and its listings will be hidden. Pending and accepted sales will be cancelled. The account, completed sales and receipts stay intact.';
+}
 const countLabel=(n,word)=>n+' '+word+(n===1?'':'s');
 const stages=['Pending','Accepted','Completed','Cancelled'];
 const stage=d=>d.status==='Pending'&&d.accepted?'Accepted':d.status;
@@ -731,6 +745,85 @@ function downloadOrders(rows){
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
+// Group purchases by order date in Mogadishu, independently of the viewer's time zone.
+let trendMetric='orders', trendPeriod='7';
+function ownerTrend(orders){
+    const root=$('#marketTrend');
+    const day=86400000, offset=3*3600000;
+    const today=new Date(Date.now()+offset);
+    const monthly=trendPeriod==='months', count=monthly?6:Number(trendPeriod);
+    const key=date=>date.toISOString().slice(0,monthly?7:10);
+    const buckets=new Map();
+    const label=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',month:'short',...(monthly?{year:'numeric'}:{day:'numeric'})});
+    for(let i=count-1;i>=0;i--){
+        const date=monthly?new Date(Date.UTC(today.getUTCFullYear(),today.getUTCMonth()-i,1)):new Date(today-i*day);
+        buckets.set(key(date),{date,label:label.format(date),value:0});
+    }
+    const sales=trendMetric==='sales', accounts=trendMetric==='accounts';
+    for(const row of accounts?state.members:orders){
+        if(sales&&row.status!=='Completed')continue;
+        const time=Date.parse(row.date);
+        if(!Number.isFinite(time))continue;
+        const bucket=buckets.get(key(new Date(time+offset)));
+        if(bucket)bucket.value+=sales?Math.round(100*Number(row.price)):1;
+    }
+    const data=[...buckets.values()];
+    const total=data.reduce((sum,d)=>sum+d.value,0);
+    const peak=Math.max(...data.map(d=>d.value));
+    const format=value=>sales?price({price:value/100}):String(value);
+    const detail=d=>d.label+' · '+(sales?format(d.value)+' in completed sales':countLabel(d.value,accounts?'new account':'order'));
+    root.innerHTML=`
+        <div class="trend-head"><h2>Market activity</h2>
+        <select id="trendRange" aria-label="Chart period" class="form-select">
+        <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="months">Last 6 months</option></select></div>
+        <div class="metric-switch" role="group" aria-label="Chart metric">
+        ${[['orders','Orders'],['sales','Sales'],['accounts','Accounts']].map(([k,name])=>`<button type="button" data-metric="${k}" aria-pressed="${k===trendMetric}">${name}</button>`).join('')}</div>
+        <div class="trend-summary"><b>${format(total)}</b><span>${sales?'Completed sales by order date':accounts?'New accounts':'Orders placed, all statuses'}</span></div>
+        <div class="trend-wrap"><div class="trend-scale" aria-hidden="true"><span>${format(peak||(sales?100:1))}</span><span>${format(0)}</span></div>
+        <div class="trend-bars" role="group" aria-label="Activity by ${monthly?'month':'day'} in Mogadishu">
+        ${data.map((d,i)=>`<button class="trend-point" type="button" aria-label="${detail(d)}" aria-pressed="false" data-index="${i}"><span style="height:${peak?100*d.value/peak:0}%;min-height:${d.value?2:0}px"></span></button>`).join('')}
+        </div><div class="trend-ticks" aria-hidden="true">${data.map((d,i)=>`<span>${count===30&&![0,7,14,21,29].includes(i)?'':monthly?d.label.split(' ')[0]:count===7?d.label:d.date.getUTCDate()}</span>`).join('')}</div></div>
+        <output aria-live="polite" id="trendReadout"></output>`;
+    const range=$('#trendRange');
+    range.value=trendPeriod;
+    range.onchange=()=>{trendPeriod=range.value;ownerTrend(orders);$('#trendRange').focus({preventScroll:true})};
+    root.querySelectorAll('[data-metric]').forEach(b=>b.onclick=()=>{
+        trendMetric=b.dataset.metric;ownerTrend(orders);
+        root.querySelector('[data-metric][aria-pressed="true"]').focus({preventScroll:true});
+    });
+    const points=[...root.querySelectorAll('.trend-point')];
+    function highlight(i){
+        points.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
+        $('#trendReadout').textContent=detail(data[i]);
+    }
+    points.forEach((b,i)=>{
+        b.onfocus=b.onclick=b.onmouseenter=()=>highlight(i);
+        b.onkeydown=e=>{
+            if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+            e.preventDefault();
+            points[(i+count+(e.key==='ArrowLeft'?-1:1))%count].focus();
+        };
+    });
+    if(total)highlight(data.findLastIndex(d=>d.value>0));
+    else $('#trendReadout').textContent=sales?'No completed sales for this period.':accounts?'No registrations for this period.':'No orders for this period.';
+}
+function statusRing(counts){
+    const total=counts.reduce((n,c)=>n+c,0);
+    let edge=0;
+    const stops=counts.map((count,i)=>{
+        const start=edge;
+        edge+=total?count/total*100:0;
+        return 'var(--slice'+i+') '+start+'% '+edge+'%';
+    });
+    return `<div class="order-ring" aria-hidden="true" style="background:${total?'conic-gradient('+stops.join(',')+')':'#e4ece8'}"><div><b>${total}</b><span>Total orders</span></div></div>`;
+}
+function openOwnerShops(){
+    if(!state.admin)return;
+    section='Shops';showRemoved=false;selectedMember='';
+    dashboard();
+    $('#dataTable').scrollIntoView?.({block:'start'});
+}
+
 function overview(orders,shops,entries){
     const table=$('#dataTable');
     const counts=stages.map(s=>orders.filter(d=>stage(d)===s).length);
@@ -750,17 +843,19 @@ function overview(orders,shops,entries){
     const leaders=[...sales].sort((a,b)=>b[1].cents-a[1].cents).slice(0,5);
     const open=entries.filter(i=>i.visible&&!i.locked).length;
     table.innerHTML=`<div class="overview">
-      <section class="summary-card"><h2>Order status</h2>
-      <p>${countLabel(open,'available listing')} · ${countLabel(orders.length,'order')}</p>
-      <div class="distribution" aria-hidden="true">${counts.map(n=>`<span style="flex:${n}"></span>`).join('')}</div>
-      ${stages.map((s,i)=>`<button class="jump" data-stage="${s}"><span>${s}</span><b>${counts[i]} ›</b></button>`).join('')}
+      <section class="summary-card" id="marketTrend"></section>
+      <section class="summary-card order-mix"><h2>Order status</h2>
+      <p>All time · ${countLabel(open,'available listing')}</p>
+      ${statusRing(counts)}
+      ${stages.map((s,i)=>`<button class="jump" data-stage="${s}"><span>${s}</span><b>${counts[i]} <small>${orders.length?Math.round(counts[i]/orders.length*100):0}%</small></b></button>`).join('')}
       </section>
       <section class="summary-card"><h2>Top shops</h2><p>Ranked by completed sales in USD</p>
       ${leaders.map(([id,s],i)=>`<button class="jump" data-shop-history="${esc(id)}"><span>${i+1}. ${esc(shops.find(shop=>shop.owner===id)?.name||s.name)}<small>${s.count} sold</small></span><b>${price({price:s.cents/100})} ›</b></button>`).join('')||'<p>Shops appear here after their first completed sale.</p>'}
       </section>
-      <section class="summary-card activity"><h2>Recent activity</h2><p>Latest registrations, listings and orders by creation date</p>
+      <section class="summary-card latest-activity"><h2>Recent activity</h2><p>Latest registrations, listings and orders by creation date</p>
       ${recent.map(([date,tab,name,detail])=>`<button class="jump" data-jump="${tab}"><span>${esc(name)}<small>${esc(detail)}</small></span><small>${when(date)} ›</small></button>`).join('')||'<p>No activity yet.</p>'}
       </section></div>`;
+    ownerTrend(orders);
     table.querySelectorAll('.jump').forEach(b=>b.onclick=()=>{
         section=b.dataset.jump||'All orders';
         selectedMember=b.dataset.shopHistory||'';
@@ -803,7 +898,7 @@ function dashboard(){
     $('#dash').innerHTML=`<div class="topline"><div><p class="kicker">${esc(sub)}</p><h1>${esc(heading)}</h1></div>
        <div class="tools">${typeof syncDashboard==='function'?'<small id="syncLabel" class="kicker"></small>':''}<button class="soft" id="reload">Refresh</button>
        ${seller?'<button class="soft" id="editStore">Edit shop</button><button class="soft" id="visit">View shop</button><button class="primary" id="product">Add product</button>':
-       admin?shareButton('','Copy public link'):'<button class="primary" id="manage">'+(state.shopRemoved?'Shop status':store?'Manage shop':'Open a shop')+'</button>'}</div></div>
+       admin?shareButton('','Copy public link')+'<button class="remove-shop" id="manageRemovals">Remove shop</button>':'<button class="primary" id="manage">'+(state.shopRemoved?'Shop status':store?'Manage shop':'Open a shop')+'</button>'}</div></div>
        ${!state.whatsapp?'<div class="promptPhone">Add a WhatsApp number to trade on CampusConnect. <button id="addPhone" class="textlink">Add number</button></div>':''}
        <div class="stats">${stats.map(([icon,label,n])=>`<div><span>${icons[icon]}${label}</span><b>${n}</b></div>`).join('')}</div>
        <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" aria-pressed="${section===t}" class="${section===t?'on':''}">${t}${['Orders','My orders','All orders'].includes(t)&&pending?' ('+pending+' open)':''}</button>`).join('')}</div>
@@ -820,6 +915,10 @@ function dashboard(){
         $('#product').onclick=()=>editor();
     }
     if($('#manage'))$('#manage').onclick=sell;
+    if(admin){
+        $('#manageRemovals').onclick=openOwnerShops;
+        if(typeof go==='function')history.replaceState(null,'',section==='Shops'?'/#owner/shops':'/#owner');
+    }
     document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{section=b.dataset.tab;selectedMember='';dashboard();lift($('#dataTable'))});
     if(section==='Receipts')return receiptList();
     if(section==='Overview')return overview(orders,shops,entries);
@@ -885,7 +984,7 @@ function dashboard(){
             const action=s.removed?'restore':'remove';
             const warning=s.removed?
                 (r.sample?'The sample items will return.':(r.active?'Available listings will return.':'The account is still suspended. Its listings will stay hidden.')+' Cancelled orders stay cancelled.'):
-                (r.sample?'The sample shop and its practice listings will be hidden.':'The shop and all its listings will be hidden. Pending and accepted sales will be cancelled. The account, completed sales and receipts stay intact.');
+                shopWarning(s,r.sample);
             actions+=button(s.removed?'Restore shop':'Remove shop','/shops/'+encodeURIComponent(s.id)+'/'+action+'/',
                 (s.removed?'Restore “':'Remove “')+s.name+'”? '+warning);
         }else if(products){
@@ -914,7 +1013,7 @@ function dashboard(){
     const orderList=['Orders','All orders','My orders','Sales','Purchases'].includes(section);
     const table=$('#dataTable');
     let hint=ranked?'Ranked by confirmed orders. Practice purchases are excluded.':
-        users?'Only the marketplace owner can see this directory.':stores?'Removing a shop hides its listings and cancels open sales. You can restore it under Removed.':
+        users?'Only the marketplace owner can see this directory.':stores?'Choose a shop below. Removal hides its listings and cancels open sales. Restore it under Removed.':
         products?'Select a listing to view details.':seller?'Accept a request to arrange pickup. Complete it only after payment and handover.':admin?'One row per item. Completed sales exclude cancellations and practice orders.':'Check the item and pay the seller in person at pickup.';
     table.innerHTML=`<p class="hint">${hint}</p>${ranked?'<select id="ranking" aria-label="Rank by" class="form-select"><option value="value">Highest total value</option><option value="count">Most items</option></select>':''}
         ${filtered?`<div class="memberView"><strong>${esc(shopOnly?byOwner.get(selectedMember)?.name:filtered.name)} · ${esc(filtered.email)}</strong><p>Sold ${summary(filtered).sales.length} for ${usd(value(summary(filtered).sales))}${shopOnly?'':' · Bought '+summary(filtered).buys.length+' for '+usd(value(summary(filtered).buys))}</p><button class="textlink" id="clearMember">See all orders</button></div>`:''}
@@ -924,7 +1023,7 @@ function dashboard(){
           <button data-shop-filter="removed" aria-pressed="${showRemoved}">Removed (${rows.filter(r=>r.shop.removed).length})</button>
         </div>`:''}
         ${orderList?orderTools(rows,admin||seller):''}</div>
-        <div class="records"></div>`;
+        <div class="records${stores?' shop-records':''}"></div>`;
     table.querySelectorAll('[data-shop-filter]').forEach(b=>b.onclick=()=>{
         showRemoved=b.dataset.shopFilter==='removed';dashboard();
     });
@@ -1189,7 +1288,7 @@ async function start(){
         go('browse');
         return auth(initial==='signup'?'register':'login');
     }
-    if(!state.user&&['orders','seller','admin','dashboard','owner'].includes(initial)){
+    if(!state.user&&['orders','seller','admin','dashboard','owner','owner/shops'].includes(initial)){
         go('browse');
         history.replaceState(null,'','/#'+initial);
     }
