@@ -12,3 +12,5 @@ Real photos from Pexels and Unsplash, resized as WebP. Listings using these phot
 - Tablet with Stylus · https://images.unsplash.com/photo-1544244015-0df4b3ffc6b0
 - Steel Water Bottle · https://images.unsplash.com/photo-1602143407151-7111542de6e8
 - Campus cover · https://images.pexels.com/photos/6147369/pexels-photo-6147369.jpeg
+
+The three collection banners (campus-kit.webp, tech-kit.webp and book-kit.webp) are AI-generated promotional illustrations for CampusConnect. They link to categories. Individual listings use their own photographs.

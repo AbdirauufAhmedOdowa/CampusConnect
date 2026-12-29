@@ -11,7 +11,8 @@ const itemById = id => state.items.find(item => item.id === Number(id));
 
 // All visual effects are optional. Business actions never wait for a transition.
 const motionPreference=window.matchMedia?.('(prefers-reduced-motion: no-preference)');
-const motionOK=()=>motionPreference?.matches && typeof Element.prototype.animate==='function';
+const motionOK=()=>motionPreference?.matches && typeof Element.prototype.animate==='function'
+    && !document.documentElement.classList.contains('still');
 const easeOut='cubic-bezier(.2,.8,.22,1)';
 const effects=new Set();
 function play(node, frames, duration=300, delay=0, easing=easeOut){
@@ -31,7 +32,10 @@ function pulse(node){
     play(node,[{scale:'.88'},{scale:'1.22',offset:.38},{scale:'1'}],320);
 }
 function showCards(nodes){
-    nodes.forEach((el,i)=>lift(el,Math.min(i,5)*48));
+    nodes.forEach((el,i)=>play(el,[
+        {opacity:0,transform:'perspective(850px) translateY(54px) rotateX(-14deg) scale(.93)'},
+        {opacity:1,transform:'perspective(850px) translateY(0) rotateX(0) scale(1)'}
+    ],630,Math.min(i,5)*78));
 }
 // Reveal the next row once as it enters view. Leave all cards visible without JS.
 const reveals=typeof IntersectionObserver==='function' ? new IntersectionObserver(entries=>{
@@ -78,6 +82,7 @@ function savedFeedback(item){
     heart.setAttribute('aria-pressed',String(!!item.saved));
     heart.setAttribute('aria-label',(item.saved?'Unsave ':'Save ')+item.title);
     if(!item.saved)return;
+    burst(heart);
     pulse($('#favCount'));
     play(heart.querySelector('svg'),[
         {scale:'.68'},{scale:'1.38',rotate:'-12deg'},{scale:'.95',rotate:'6deg'},{scale:'1',rotate:'0deg'}
@@ -86,6 +91,7 @@ function savedFeedback(item){
 function cartFeedback(id,origin,source){
     const badge=$('#cartCount');
     pulse(badge);
+    burst($('#grid [data-add="'+id+'"]'));
     pulse($('#grid [data-add="'+id+'"] svg'));
     if(!motionOK()||!source?.currentSrc)return;
     const target=badge.getBoundingClientRect();
@@ -244,6 +250,7 @@ function header(){
     const incoming=state.deals.filter(d=>d.selling&&d.status==='Pending'&&!d.accepted).length;
     $('#sell span').textContent=myShop()?'Shop dashboard'+(incoming?' ('+incoming+')':''):'Open a shop';
     $('#sell').setAttribute('aria-label',$('#sell span').textContent);
+    $('#startSelling span').textContent=myShop()?'Manage shop':'Open a shop';
     $('#sell').title=myShop()?'Manage your own shop':'Open a shop';
     if(!signed){
         const ids=JSON.parse(localStorage.getItem('cc_saved')||'[]');
@@ -272,6 +279,7 @@ function go(next){
     $('#cart').hidden=next!=='cart';
     $('#shop').hidden=isDash||next==='shops'||next==='cart';
     $('#hero').hidden=page!=='browse';
+    $('.after-market').hidden=page!=='browse';
     $('#profile').hidden=!viewed;
     $('#categories').hidden=page!=='browse';
     $('#query').value='';
@@ -789,6 +797,7 @@ function dashboard(){
        <div class="stats">${stats.map(([icon,label,n])=>`<div><span>${icons[icon]}${label}</span><b>${n}</b></div>`).join('')}</div>
        <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" aria-pressed="${section===t}" class="${section===t?'on':''}">${t}${['Orders','My orders','All orders'].includes(t)&&pending?' ('+pending+' open)':''}</button>`).join('')}</div>
        <div id="dataTable"></div>`;
+    if(typeof animateStats==='function')animateStats();
     if($('#addPhone'))$('#addPhone').onclick=()=>editPhone();
     if(typeof syncDashboard==='function'){
         syncLabel();
@@ -951,28 +960,173 @@ function accountPanel(){
         bindForm('/account/claim/','admin');
     };
 }
+// Decorative effects never block a purchase or change a product price.
+function requestAnimationFrameSafe(fn){
+    if(motionOK()&&window.requestAnimationFrame)requestAnimationFrame(fn);
+}
+function burst(target,celebrate=false){
+    if(!target||!motionOK())return;
+    const r=target.getBoundingClientRect();
+    if(!r.width||r.bottom<0||r.top>innerHeight)return;
+    const layer=target.closest('dialog')||document.body;
+    const amount=celebrate?26:10;
+    for(let n=0;n<amount;n++){
+        const angle=n*Math.PI*2/amount;
+        const size=(celebrate?104:39)*(1+Math.random()*.65);
+        const chip=document.createElement('span');
+        chip.className='confetti';
+        chip.setAttribute('aria-hidden','true');
+        chip.style.cssText=`left:${r.x+r.width/2}px;top:${r.y+r.height/2}px;background:${['#ff681c','#139672','#f5b723','#135446'][n%4]}`;
+        layer.appendChild(chip);
+        const x=Math.cos(angle)*size, y=Math.sin(angle)*size;
+        const effect=play(chip,[
+            {opacity:0,transform:'scale(0)'},
+            {opacity:1,transform:`translate(${x*.72}px,${y*.72}px) rotate(130deg)`,offset:.38},
+            {opacity:0,transform:`translate(${x}px,${y+(celebrate?115:14)}px) rotate(370deg) scale(.4)`}
+        ],celebrate?1100:580,0,'ease-out');
+        if(!effect)chip.remove();
+        else effect.finished.then(()=>chip.remove(),()=>chip.remove());
+    }
+}
+function animateStats(){
+    if(!motionOK())return;
+    document.querySelectorAll('#dash .stats>div').forEach((el,i)=>{
+        play(el,[{opacity:0,translate:'0 26px',rotate:'-2deg'},{opacity:1,translate:'0 0',rotate:'0deg'}],470,i*60);
+        play(el.querySelector('b'),[{opacity:0,translate:'0 13px',scale:'.85'},{opacity:1,translate:'0 0',scale:'1'}],480,130+i*65);
+    });
+}
+function scrollToListings(){
+    $('#categories').scrollIntoView?.({behavior:motionOK()?'smooth':'instant',block:'start'});
+}
+function initShowcase(){
+    const hero=$('#hero'), shots=hero.querySelectorAll('.scenes img');
+    const steps=hero.querySelectorAll('#slideSteps button'), toggle=$('#toggleSlides');
+    const collections=[
+        ['Campus finds.','Student prices.','Buy and sell books, tech and everyday essentials with students near you.','Shop now','All items'],
+        ['Tech for class.','And after.','Find laptops, headphones and tablets from students on your campus.','Shop tech','Electronics'],
+        ['New semester.','Used books.','Find textbooks for your next course and pass on the ones you’ve finished.','Shop books','Textbooks']
+    ];
+    let active=0,paused=false;
+    const setPlayback=()=>{
+        toggle.hidden=!motionOK();
+        toggle.setAttribute('aria-label',paused?'Play slideshow':'Pause slideshow');
+        hero.classList.toggle('paused',paused||document.hidden||!motionOK());
+        hero.classList.toggle('manual',paused);
+    };
+    function changeSlide(n,manual=true){
+        const next=(n+shots.length)%shots.length;
+        if(manual){paused=true;setPlayback()}
+        if(active===next)return;
+        shots[active].classList.remove('current');
+        steps[active].setAttribute('aria-pressed','false');
+        const direction=next===(active+1)%shots.length?1:-1;
+        active=next;
+        hero.dataset.scene=String(active);
+        shots[active].classList.add('current');
+        steps[active].setAttribute('aria-pressed','true');
+        const [first,last,copy,label]=collections[active];
+        const lines=[$('#hero h1 span'),$('#hero h1 strong'),$('#hero .story p'),$('#explore span')];
+        lines.forEach((el,i)=>{
+            el.textContent=[first,last,copy,label][i];
+            play(el,[{opacity:0,translate:`${direction*26}px 45%`},{opacity:1,translate:'0 0'}],560,i*65);
+        });
+        play(shots[active],[
+            {clipPath:`circle(0% at ${direction>0?'85%':'20%'} 52%)`},
+            {clipPath:`circle(125% at ${direction>0?'85%':'20%'} 52%)`}
+        ],860);
+    }
+    $('#nextSlide').onclick=()=>changeSlide(active+1);
+    $('#previousSlide').onclick=()=>changeSlide(active-1);
+    steps.forEach((b,i)=>{
+        b.onclick=()=>changeSlide(i);
+        b.onanimationend=e=>{
+            if(e.animationName==='collection-time'&&active===i&&!paused&&motionOK())changeSlide(i+1,false);
+        };
+    });
+    toggle.onclick=()=>{paused=!paused;setPlayback()};
+    document.addEventListener('visibilitychange',setPlayback);
+    $('#explore').onclick=()=>{
+        const name=collections[active][4];
+        category=state.categories.includes(name)?name:'All items';
+        $('#query').value='';
+        render('reorder');
+        const choice=$('#categories .active'),rail=$('#categories');
+        if(choice)rail.scrollLeft=choice.offsetLeft-rail.offsetLeft-(rail.clientWidth-choice.offsetWidth)/2;
+        scrollToListings();
+    };
+    let touch;
+    hero.addEventListener('touchstart',e=>{touch=e.touches[0]},{passive:true});
+    hero.addEventListener('touchend',e=>{
+        if(!touch||e.target.closest('button,a'))return;
+        const dx=e.changedTouches[0].clientX-touch.clientX;
+        const dy=e.changedTouches[0].clientY-touch.clientY;
+        if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5)changeSlide(active+(dx<0?1:-1));
+        touch=null;
+    },{passive:true});
+    const motionButton=$('#motionSwitch'),root=document.documentElement;
+    const updateMotion=()=>{
+        root.classList.toggle('still',localStorage.getItem('cc_motion')==='off');
+        motionButton.hidden=!motionPreference?.matches;
+        motionButton.textContent=motionOK()?'Reduce motion':'Enable motion';
+        if(!motionOK())for(const effect of effects)effect.cancel();
+        setPlayback();
+    };
+    motionButton.onclick=()=>{
+        localStorage.setItem('cc_motion',motionOK()?'off':'on');
+        updateMotion();
+    };
+    motionPreference?.addEventListener?.('change',updateMotion);
+    updateMotion();
+    if(typeof IntersectionObserver==='function'){
+        const watcher=new IntersectionObserver(items=>{
+            for(const item of items){
+                if(item.target===hero)hero.classList.toggle('offscreen',!item.isIntersecting);
+                else if(item.isIntersecting){lift(item.target);watcher.unobserve(item.target)}
+            }
+        });
+        [hero,$('.sell-strip'),$('.benefits'),$('footer')].forEach(el=>watcher.observe(el));
+    }
+    // Pointer response follows only a fine cursor. Touch navigation uses swipe.
+    if(window.matchMedia?.('(hover: hover) and (pointer: fine)').matches){
+        hero.addEventListener('pointermove',event=>{
+            if(!motionOK())return;
+            const r=hero.getBoundingClientRect();
+            hero.style.setProperty('--aim-x',(event.clientX-r.x)/r.width*100+'%');
+            hero.style.setProperty('--aim-y',(event.clientY-r.y)/r.height*100+'%');
+        });
+    }
+}
+
 async function start(){
     document.querySelectorAll('[data-lucide]').forEach(el=>el.outerHTML=icons[el.dataset.lucide]);
 
     $('#joinTab').onclick=()=>auth('register');
-    const photos = {'All items':[0,3,7,6],Electronics:[2],Textbooks:[1],Supplies:[4],Fashion:[6],Dorm:[5],Other:[8]};
+    const symbols={'All items':'layout-grid',Electronics:'laptop',Textbooks:'book-open',Supplies:'pencil-ruler',Fashion:'shirt',Dorm:'lamp',Other:'ellipsis'};
     $('#categories').innerHTML = ['All items',...state.categories].map(c=>{
-        const images=(photos[c] || photos.Other).map(n=>`<img src="/static/img/${n}.webp" alt="">`).join('');
-        return `<button data-category="${esc(c)}"><span class="category-photo">${images}</span>${esc(c)}</button>`;
+        return `<button data-category="${esc(c)}">${icons[symbols[c]||'package']}${esc(c)}</button>`;
     }).join('');
     document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{
         if(category===b.dataset.category)return;
         category=b.dataset.category;
         render('reorder');
-        pulse(b.querySelector('.category-photo'));
+        pulse(b.querySelector('svg'));
+        if($('#grid').getBoundingClientRect().top>innerHeight-130)scrollToListings();
     });
     document.querySelectorAll('[data-page]').forEach(b=>b.onclick=async e=>{
         e.preventDefault();await navigate(b.dataset.page)
     });
-    $('#search').onsubmit = event => { event.preventDefault(); render(); $('#title').scrollIntoView({block:'nearest'}); };
-    $('#query').oninput = render;
+    initShowcase();
+    $('#search').onsubmit=event=>{
+        event.preventDefault();
+        const value=$('#query').value;
+        if(page!=='browse')go('browse');
+        $('#query').value=value;
+        render('reorder');
+        scrollToListings();
+    };
+    $('#query').oninput=()=>{if(page==='browse')render()};
     $('#sort').onchange = ()=>render('reorder');
-    $('#sell').onclick = sell;
+    $('#startSelling').onclick=$('#sell').onclick=sell;
     $('#account').onclick = ()=>state.user?accountPanel():auth();
     $('#grid').onclick = event => {
         const button = event.target.closest('button,a');
@@ -1056,7 +1210,7 @@ function adjust(id,qty){
         renderCart();
         rearrange('.basketLine',before);
         pulse($('#cartCount'));
-        play($('#cartTotal'),[{color:'#d51964',translate:'0 4px'},{color:'var(--navy)',translate:'0 0'}],370);
+        play($('#cartTotal'),[{color:'#114838',translate:'0 4px'},{color:'var(--forest)',translate:'0 0'}],370);
     }else if(!$('#shop').hidden){
         const old=$('#grid [data-add="'+id+'"]');
         const hadFocus=old===document.activeElement;
@@ -1116,6 +1270,7 @@ function review(mode){
             await refresh();
             go('orders');section='Receipts';dashboard();
             showReceipt(result.receipt);
+            requestAnimationFrameSafe(()=>burst($('.receipt-mark'),true));
         }catch(error){
             dialog.close();
             try{await refresh()}catch{}

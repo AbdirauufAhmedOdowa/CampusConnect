@@ -11,7 +11,7 @@ const state=async user=>(await call('/api/state/',user)).json();
 const home=await (await call('/')).text();
 assert.ok(home.includes('href="'+origin+'/"') && !home.includes('%%DATA%%') && !home.includes('signin-with-chatgpt'));
 assert.equal((await state()).items.length,9);
-for(const path of ['/static/market.js','/static/dashboard.css','/sitemap.xml','/robots.txt','/static/img/campus.webp'])assert.equal((await call(path)).status,200);
+for(const path of ['/static/market.js','/static/dashboard.css','/sitemap.xml','/robots.txt','/static/img/campus.webp','/static/img/campus-kit.webp','/static/img/tech-kit.webp','/static/img/book-kit.webp'])assert.equal((await call(path)).status,200);
 const password=crypto.randomUUID();
 const register=async (name,whatsapp=name==='Buyer'?'061 234 5678':'+12025550123')=>send('/account/register/','',{name,email:name+'@example.com',whatsapp,password1:password,password2:password});
 const create=async name=>{
