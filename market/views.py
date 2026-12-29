@@ -18,7 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import ensure_csrf_cookie
 from .forms import ListingForm
-from .models import Listing, Deal, Shop, Contact, PracticeReceipt
+from .models import Listing, Deal, Shop, Contact, PracticeReceipt, RemovedSampleShop
 
 
 def fail(message, status=400):
@@ -49,6 +49,21 @@ def normalize_phone(value):
 
 def phone(user):
     return getattr(getattr(user, "contact", None), "whatsapp", "")
+
+
+SAMPLE_SHOPS = {
+    "sample-tech": ["Electronics"],
+    "sample-books": ["Textbooks", "Supplies", "Dorm"],
+    "sample-daily": ["Fashion", "Other"],
+}
+
+
+def hidden_samples():
+    return set(RemovedSampleShop.objects.values_list("pk", flat=True))
+
+
+def sample_hidden(item, removed):
+    return bool(item.sample_image) and any(item.category in SAMPLE_SHOPS.get(key, []) for key in removed)
 
 
 def payload(user):
@@ -87,19 +102,26 @@ def payload(user):
                 order.update(sellerId=d.seller_id, buyerId=d.buyer_id)
             data["deals"].append(order)
 
+    hidden = hidden_samples()
+    if admin:
+        data["removedSamples"] = sorted(hidden)
     stores = {}
+    removed_owners = set()
     for shop in Shop.objects.select_related("owner__contact"):
-        if not admin and not shop.owner.is_active:
+        if shop.removed:
+            removed_owners.add(shop.owner_id)
+        if not admin and (shop.removed or not shop.owner.is_active):
             continue
         store = dict(id=str(shop.pk), name=shop.name, description=shop.description,
-                     mine=shop.owner_id == uid, active=shop.owner.is_active,
+                     mine=shop.owner_id == uid, active=shop.owner.is_active and not shop.removed,
                      whatsapp=phone(shop.owner) if signed else "")
         if admin:
-            store.update(owner=shop.owner_id, date=shop.created.isoformat())
+            store.update(owner=shop.owner_id, date=shop.created.isoformat(), removed=shop.removed)
         stores[shop.owner_id] = store
     # Resolve permissions from the signed-in account, never form fields.
     data["roles"] = ["buyer"] if signed else []
-    if uid in stores:
+    data["shopRemoved"] = uid in removed_owners
+    if uid in stores and not data["shopRemoved"]:
         data["roles"].append("seller")
     if admin:
         data["roles"].append("owner")
@@ -107,6 +129,8 @@ def payload(user):
     busy = set(Deal.objects.filter(status__in=["Pending", "Completed"]).values_list("listing_id", flat=True))
     for item in Listing.objects.select_related("seller").defer("photo"):
         owner = item.seller_id == uid
+        if item.seller_id in removed_owners or sample_hidden(item, hidden):
+            continue
         available = item.seller.is_active and not item.sold
         if not admin and not owner and not available:
             continue
@@ -125,6 +149,31 @@ def payload(user):
 
 
 @require_POST
+@transaction.atomic
+def moderate_shop(request, key, action):
+    if not request.user.is_superuser:
+        return fail("Marketplace owner access required.", 403)
+    if action not in ("remove", "restore"):
+        return fail("Unknown shop action.", 404)
+    removing = action == "remove"
+    if key in SAMPLE_SHOPS:
+        if removing:
+            RemovedSampleShop.objects.get_or_create(key=key)
+        else:
+            RemovedSampleShop.objects.filter(key=key).delete()
+    else:
+        if not key.isdecimal() or len(key) > 18:
+            return fail("Shop not found.", 404)
+        store = get_object_or_404(Shop.objects.select_for_update(), pk=int(key))
+        if store.removed != removing:
+            store.removed = removing
+            store.save(update_fields=["removed"])
+            if removing:
+                Deal.objects.filter(seller_id=store.owner_id, status="Pending").update(status="Cancelled")
+    return JsonResponse({"ok": True})
+
+
+@require_POST
 def shop(request):
     if not request.user.is_authenticated:
         return fail("Sign in to open a shop.", 403)
@@ -136,7 +185,13 @@ def shop(request):
         return fail("Use a shop name of 2–60 characters and a description under 241 characters.")
     try:
         with transaction.atomic():
-            Shop.objects.update_or_create(owner=request.user, defaults=dict(name=name, description=description))
+            store, created = Shop.objects.select_for_update().get_or_create(
+                owner=request.user, defaults=dict(name=name, description=description))
+            if store.removed:
+                return fail("Only the marketplace owner can restore your shop.", 403)
+            if not created:
+                store.name, store.description = name, description
+                store.save(update_fields=["name", "description"])
     except IntegrityError:
         return fail("That shop name is already taken.", 409)
     return JsonResponse({"ok": True})
@@ -168,6 +223,8 @@ def state(request):
 @require_GET
 def photo(request, pk):
     item = get_object_or_404(Listing, pk=pk, photo__isnull=False)
+    if Shop.objects.filter(owner_id=item.seller_id, removed=True).exists():
+        return fail("Photo unavailable.", 404)
     if not request.user.is_superuser and item.seller_id != request.user.pk and (item.sold or not item.seller.is_active):
         return fail("Photo unavailable.", 404)
     return HttpResponse(bytes(item.photo), content_type="image/jpeg")
@@ -263,10 +320,11 @@ def save_item(request, instance=None):
 
 
 @require_POST
+@transaction.atomic
 def create(request):
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Please log in."}, status=403)
-    if not Shop.objects.filter(owner=request.user).exists():
+    if not Shop.objects.select_for_update().filter(owner=request.user, removed=False).exists():
         return fail('Open your shop first.', 403)
     return save_item(request)
 
@@ -278,6 +336,9 @@ def change(request, pk, action):
     if not user.is_authenticated:
         return fail("Sign in first.", 403)
     item = get_object_or_404(Listing.objects.select_for_update(), pk=pk)
+    shop = Shop.objects.select_for_update().filter(owner_id=item.seller_id).first()
+    if (shop and shop.removed) or (item.sample_image and sample_hidden(item, hidden_samples())):
+        return fail("Shop unavailable.", 409)
     deals = Deal.objects.filter(listing=item)
     if action == "save":
         if item.saved_by.filter(pk=user.pk).exists():
@@ -376,8 +437,15 @@ def checkout(request):
             ).exclude(seller=buyer).order_by("pk")
             if len(items) != len(cart):
                 return fail(conflict, 409)
+            hidden = hidden_samples() if demo else set()
+            stores = Shop.objects.select_for_update().filter(
+                owner_id__in={item.seller_id for item in items}).order_by("pk")
+            if any(store.removed for store in stores):
+                return fail(conflict, 409)
             lines = []
             for item in items:
+                if sample_hidden(item, hidden):
+                    return fail(conflict, 409)
                 row = cart[item.pk]
                 qty = row.get("qty")
                 if (bool(item.sample_image) != demo or str(item.price) != row.get("price")

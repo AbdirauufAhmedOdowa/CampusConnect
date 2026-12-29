@@ -124,6 +124,35 @@ async function createSession(db,id,salt){
  if(!issued[2].meta.changes)return error('Sign in again.',403);
  return response({ticket});
 }
+const sampleGroups={
+ 'sample-tech':['Electronics'],
+ 'sample-books':['Textbooks','Supplies','Dorm'],
+ 'sample-daily':['Fashion','Other']
+};
+const sampleGroup=item=>Object.keys(sampleGroups).find(k=>sampleGroups[k].includes(item.category));
+
+async function moderateShop(db,member,key,action){
+ if(!member.admin)return error('Marketplace owner access required.',403);
+ // Legacy sellers may have listings without a named shop.
+ let target=key;
+ if(!Object.hasOwn(sampleGroups,key)){
+  const row=await db.prepare(`SELECT owner FROM shops WHERE id=?
+   UNION ALL SELECT owner FROM listings WHERE owner NOT IN (SELECT owner FROM shops)
+   GROUP BY owner HAVING 'legacy-' || MIN(id)=? LIMIT 1`).bind(key,key).first();
+  if(!row)return error('Shop not found.',404);
+  target=row.owner;
+ }
+ if(action==='restore'){
+  await db.prepare('DELETE FROM removed_shops WHERE owner=?').bind(target).run();
+ }else{
+  await db.batch([
+   db.prepare('INSERT OR IGNORE INTO removed_shops(owner,removed_at) VALUES(?,?)').bind(target,now()),
+   db.prepare("UPDATE deals SET status='Cancelled' WHERE seller=? AND status='Pending'").bind(target)
+  ]);
+ }
+ return ok();
+}
+
 async function marketState(db,member){
  const m=member||{id:'',admin:0,name:'',email:''};
  const admin=!!m.admin;
@@ -132,11 +161,12 @@ async function marketState(db,member){
     CASE WHEN ?<>'' THEN COALESCE(NULLIF(s.whatsapp,''),l.whatsapp) ELSE '' END AS whatsapp,l.created AS date,l.sold,
     l.owner=? AS mine,l.owner AS storeOwner,(l.sold=0 AND s.active=1) AS visible,
     EXISTS(SELECT 1 FROM deals d WHERE d.listing=l.id AND d.status IN ('Pending','Completed')) AS locked
-    FROM listings l JOIN members s ON s.id=l.owner WHERE ?=1 OR (l.sold=0 AND s.active=1) OR l.owner=? ORDER BY l.id DESC`).bind(m.id,m.id,m.admin,m.id),
-  db.prepare(`SELECT s.id AS owner,s.active,s.whatsapp,h.id,h.name,h.description,h.created AS date,
+    FROM listings l JOIN members s ON s.id=l.owner WHERE l.owner NOT IN (SELECT owner FROM removed_shops) AND (?=1 OR (l.sold=0 AND s.active=1) OR l.owner=?) ORDER BY l.id DESC`).bind(m.id,m.id,m.admin,m.id),
+  db.prepare(`SELECT s.id AS owner,s.active,s.whatsapp,s.id IN (SELECT owner FROM removed_shops) AS removed,h.id,h.name,h.description,h.created AS date,
     (SELECT MIN(l.id) FROM listings l WHERE l.owner=s.id) AS firstItem
     FROM members s LEFT JOIN shops h ON h.owner=s.id
-    WHERE (?=1 OR s.active=1) AND (h.id IS NOT NULL OR EXISTS(SELECT 1 FROM listings WHERE owner=s.id))`).bind(m.admin)
+    WHERE (?=1 OR (s.active=1 AND s.id NOT IN (SELECT owner FROM removed_shops))) AND (h.id IS NOT NULL OR EXISTS(SELECT 1 FROM listings WHERE owner=s.id))`).bind(m.admin),
+  db.prepare("SELECT owner FROM removed_shops WHERE owner=? OR owner LIKE 'sample-%'").bind(m.id)
  ];
  if(member)statements.push(
   db.prepare('SELECT item FROM favorites WHERE owner=?').bind(m.id),
@@ -152,21 +182,23 @@ async function marketState(db,member){
   db.prepare('SELECT code,created AS date,lines FROM practice_receipts WHERE owner=? ORDER BY created DESC').bind(m.id),
   admin?db.prepare('SELECT id,name,email,whatsapp,created AS date,admin,active FROM members ORDER BY created DESC'):db.prepare('SELECT 1 FROM members WHERE admin=1 LIMIT 1')
  );
- const [list,stores,saved,transactions,practice,directory]=await db.batch(statements);
+ const [list,stores,hidden,saved,transactions,practice,directory]=await db.batch(statements);
+ const removed=new Set(hidden.results.map(r=>r.owner));
+ const removedSamples=Object.keys(sampleGroups).filter(key=>removed.has(key));
  const fav=new Set((saved?.results||[]).map(row=>row.item));
  const shops=new Map(stores.results.map(r=>[r.owner,{
    id:r.id||'legacy-'+r.firstItem,name:r.name||'Campus shop '+r.firstItem,description:r.description||'',
-   whatsapp:member?r.whatsapp:'',active:!!r.active,mine:r.owner===m.id,...(admin?{owner:r.owner,date:r.date}:{})
+   whatsapp:member?r.whatsapp:'',active:!!r.active&&!r.removed,mine:r.owner===m.id,...(admin?{owner:r.owner,date:r.date,removed:!!r.removed}:{})
  }]));
  const items=list.results.map(({storeOwner,...r})=>{
    const store=shops.get(storeOwner);
    return {...r,shopId:store.id,seller:store.name,id:r.id+100,image:'/items/'+(r.id+100)+'/photo/'};
- }).concat(sample.items.map(r=>({...r,seller:'Campus sample',visible:true,shopId:''}))).map(r=>({...r,saved:fav.has(r.id)}));
+ }).concat(sample.items.filter(i=>!removed.has(sampleGroup(i))).map(r=>({...r,seller:'Campus sample',visible:true,shopId:''}))).map(r=>({...r,saved:fav.has(r.id)}));
  const deals=(transactions?.results||[]).map(row=>({...row,listing:row.listing+100}));
  const roles=member?['buyer']:[];
- if(shops.has(m.id))roles.push('seller');
+ if(shops.has(m.id)&&!removed.has(m.id))roles.push('seller');
  if(admin)roles.push('owner');
- return {...guest,roles,user:m.name,email:m.email,whatsapp:m.whatsapp||"",admin,canClaim:!!member&&!admin&&!directory.results.length,
+ return {...guest,roles,shopRemoved:removed.has(m.id),...(admin?{removedSamples}:{}),user:m.name,email:m.email,whatsapp:m.whatsapp||"",admin,canClaim:!!member&&!admin&&!directory.results.length,
     practice:(practice?.results||[]).map(p=>({...p,lines:JSON.parse(p.lines)})), items,shops:[...shops.values()],deals,members:admin?directory.results:[]};
 }
 async function saveShop(db,user,request){
@@ -176,10 +208,12 @@ async function saveShop(db,user,request){
  if(name.length<2||name.length>60||description.length>240)return error('Check the shop name and description.');
  const taken=error('That shop name is already taken.',409);
  try{
-  await db.prepare(`INSERT INTO shops(id,owner,name,description,created)
-    VALUES(COALESCE((SELECT 'legacy-' || MIN(id) FROM listings WHERE owner=?),?),?,?,?,?)
+  const result=await db.prepare(`INSERT INTO shops(id,owner,name,description,created)
+    SELECT COALESCE((SELECT 'legacy-' || MIN(id) FROM listings WHERE owner=?),?),?,?,?,?
+    WHERE ? NOT IN (SELECT owner FROM removed_shops)
     ON CONFLICT(owner) DO UPDATE SET name=excluded.name,description=excluded.description`)
-    .bind(user,crypto.randomUUID(),user,name,description,now()).run();
+    .bind(user,crypto.randomUUID(),user,name,description,now(),user).run();
+  if(!result.meta.changes)return error('Only the marketplace owner can restore your shop.',403);
  }catch(e){if(String(e.message).includes('UNIQUE'))return taken;throw e}
  return ok();
 }
@@ -206,9 +240,10 @@ async function writeListing(request,db,user,id,number){
   if(!image) return error('Choose a photo.');
   const count=await db.prepare('SELECT COUNT(*) AS n FROM listings WHERE owner=?').bind(user).first();
   if(count.n>=40) return error('You can keep up to 40 listings.');
-  await db.prepare('INSERT INTO listings(title,price,category,condition,description,pickup,whatsapp,owner,photo,created) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(...values,user,image,new Date().toISOString()).run();
+  const inserted=await db.prepare('INSERT INTO listings(title,price,category,condition,description,pickup,whatsapp,owner,photo,created) SELECT ?,?,?,?,?,?,?,?,?,? WHERE ? NOT IN (SELECT owner FROM removed_shops)').bind(...values,user,image,now(),user).run();
+  if(!inserted.meta.changes)return error('Shop unavailable.',403);
  }else{
-  const changed=await db.prepare(`UPDATE listings SET title=?,price=?,category=?,condition=?,description=?,pickup=?,whatsapp=?,photo=COALESCE(?,photo) WHERE id=? AND owner=? AND NOT EXISTS (SELECT 1 FROM deals WHERE listing=? AND status IN ('Pending','Completed'))`).bind(...values,image,id,user,id).run();
+  const changed=await db.prepare(`UPDATE listings SET title=?,price=?,category=?,condition=?,description=?,pickup=?,whatsapp=?,photo=COALESCE(?,photo) WHERE id=? AND owner=? AND owner NOT IN (SELECT owner FROM removed_shops) AND NOT EXISTS (SELECT 1 FROM deals WHERE listing=? AND status IN ('Pending','Completed'))`).bind(...values,image,id,user,id).run();
   if(!changed.meta.changes)return error('Listing no longer available for editing.',409);
  }
  return response({ok:true});
@@ -223,7 +258,7 @@ async function route(request,env){
   const product=path.match(/^\/product\/(\d+)\/$/);
   if(product)return homepage(origin,db,Number(product[1]));
   if(path==='/sitemap.xml'){
-   const ids=await db.prepare('SELECT l.id FROM listings l JOIN members m ON m.id=l.owner WHERE l.sold=0 AND m.active=1').all();
+   const ids=await db.prepare('SELECT l.id FROM listings l JOIN members m ON m.id=l.owner WHERE l.sold=0 AND m.active=1 AND l.owner NOT IN (SELECT owner FROM removed_shops)').all();
    const links=ids.results.map(r=>'<url><loc>'+origin+'/product/'+(r.id+100)+'/</loc></url>').join('');
    return new Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>'+origin+'/</loc></url>'+links+'</urlset>',{headers:{'content-type':'application/xml'}});
   }
@@ -251,7 +286,7 @@ async function route(request,env){
  const key=match?Number(match[1]):0, id=key-100, action=match?.[2];
  if(get){
   if(action==='photo'){
-   const row=await db.prepare('SELECT l.photo FROM listings l JOIN members s ON l.owner=s.id WHERE l.id=? AND ((l.sold=0 AND s.active=1) OR l.owner=? OR ?=1)').bind(id,user,m?.admin||0).first();
+   const row=await db.prepare('SELECT l.photo FROM listings l JOIN members s ON l.owner=s.id WHERE l.id=? AND l.owner NOT IN (SELECT owner FROM removed_shops) AND ((l.sold=0 AND s.active=1) OR l.owner=? OR ?=1)').bind(id,user,m?.admin||0).first();
    if(row)return new Response(new Uint8Array(row.photo),{headers:{'content-type':'image/jpeg','X-Content-Type-Options':'nosniff','cache-control':'private,no-store'}});
   }
   return error('Page not found.',404);
@@ -277,6 +312,8 @@ async function route(request,env){
   return ok();
  }
  if(!m.whatsapp && (path==='/shop/'||path==='/items/new/'||action==='buy'||action==='edit'))return error(phoneError);
+ const moderation=path.match(/^\/shops\/([a-z0-9-]+)\/(remove|restore)\/$/);
+ if(moderation)return moderateShop(db,m,moderation[1],moderation[2]);
  if(path==='/shop/')return saveShop(db,user,request);
  if(path==='/account/claim/'){
   if(!await allowed(db,'claim:'+user,5))return error('Try again in ten minutes.',429);
@@ -314,7 +351,7 @@ async function route(request,env){
   return result[0].meta.changes?ok():error('The seller must accept an order before completing it.',403);
  }
  if(path==='/items/new/'){
-  if(!await db.prepare('SELECT 1 FROM shops WHERE owner=? UNION ALL SELECT 1 FROM listings WHERE owner=? LIMIT 1').bind(user,user).first())return error('Open a shop first.',403);
+  if(!await db.prepare('SELECT 1 WHERE ? NOT IN (SELECT owner FROM removed_shops) AND (EXISTS(SELECT 1 FROM shops WHERE owner=?) OR EXISTS(SELECT 1 FROM listings WHERE owner=?))').bind(user,user,user).first())return error('Open a shop first.',403);
   return writeListing(request,db,user,0,m.whatsapp);
  }
  if(!match||!Number.isSafeInteger(key))return error('Invalid listing.',404);
@@ -322,11 +359,13 @@ async function route(request,env){
   const expected=String((await request.formData()).get('price')||'');
   const result=await db.prepare(`INSERT OR IGNORE INTO deals(listing,buyer,seller,title,price,created,pickup)
    SELECT l.id,?,l.owner,l.title,l.price,?,l.pickup FROM listings l JOIN members s ON s.id=l.owner
-   WHERE l.id=? AND l.sold=0 AND l.owner<>? AND s.active=1 AND (?='' OR l.price=?)`).bind(user,now(),id,user,expected,expected).run();
+   WHERE l.id=? AND l.sold=0 AND l.owner NOT IN (SELECT owner FROM removed_shops) AND l.owner<>? AND s.active=1 AND (?='' OR l.price=?)`).bind(user,now(),id,user,expected,expected).run();
   return result.meta.changes?ok():error('Price changed or item unavailable. Refresh the listing.',409);
  }
- const row=id>0?await db.prepare(`SELECT l.owner,l.sold,s.active FROM listings l JOIN members s ON s.id=l.owner WHERE l.id=?`).bind(id).first():null;
- if(action==='save' && (sample.items.some(it=>it.id===key)||row&&row.active&&!row.sold)){
+ const row=id>0?await db.prepare(`SELECT l.owner,l.sold,s.active FROM listings l JOIN members s ON s.id=l.owner WHERE l.id=? AND l.owner NOT IN (SELECT owner FROM removed_shops)`).bind(id).first():null;
+ const demoItem=action==='save'&&sample.items.find(it=>it.id===key);
+ if(demoItem&&await db.prepare('SELECT 1 FROM removed_shops WHERE owner=?').bind(sampleGroup(demoItem)).first())return error('Shop unavailable.',409);
+ if(action==='save' && (demoItem||row&&row.active&&!row.sold)){
   const removed=await db.prepare('DELETE FROM favorites WHERE owner=? AND item=?').bind(user,key).run();
   if(!removed.meta.changes)await db.prepare('INSERT OR IGNORE INTO favorites(owner,item) VALUES (?,?)').bind(user,key).run();
   return ok();
@@ -342,7 +381,7 @@ async function route(request,env){
  if(row?.owner!==user)return error('Only the seller can change this listing.',403);
  if(action==='edit')return writeListing(request,db,user,id,m.whatsapp);
  if(action==='sold'){
-  const changed=await db.prepare(`UPDATE listings SET sold=1-sold WHERE id=? AND owner=? AND NOT EXISTS (SELECT 1 FROM deals WHERE listing=? AND status IN ('Pending','Completed'))`).bind(id,user,id).run();
+  const changed=await db.prepare(`UPDATE listings SET sold=1-sold WHERE id=? AND owner=? AND owner NOT IN (SELECT owner FROM removed_shops) AND NOT EXISTS (SELECT 1 FROM deals WHERE listing=? AND status IN ('Pending','Completed'))`).bind(id,user,id).run();
   return changed.meta.changes?ok():error('Cannot change an ordered item.',409);
  }
  return error('Unknown action.');
@@ -365,9 +404,10 @@ async function checkout(request,db,m){
  const conflict=()=>error('Availability or price changed. Review your cart and retry.',409);
  if(demo){
    const lines=[];
+   const hidden=new Set((await db.prepare("SELECT owner FROM removed_shops WHERE owner LIKE 'sample-%'").all()).results.map(r=>r.owner));
    for(const r of rows){
      const item=sample.items.find(i=>i.id===r.id);
-     if(!item||item.price!==r.price)return conflict();
+     if(!item||hidden.has(sampleGroup(item))||item.price!==r.price)return conflict();
      lines.push({title:item.title,price:item.price,pickup:item.pickup,qty:r.qty});
    }
    await db.prepare('INSERT INTO practice_receipts(code,owner,created,lines) VALUES (?,?,?,?)')
@@ -377,7 +417,7 @@ async function checkout(request,db,m){
    const result=await db.prepare(`INSERT INTO deals(listing,buyer,seller,title,price,created,pickup,receipt)
     WITH eligible AS (
       SELECT l.id,l.owner,l.title,l.price,l.pickup FROM json_each(?) j JOIN listings l ON l.id=json_extract(j.value,'$.id')-100
-      JOIN members s ON s.id=l.owner WHERE s.active=1 AND l.sold=0 AND l.owner<>?
+      JOIN members s ON s.id=l.owner WHERE s.active=1 AND l.sold=0 AND l.owner NOT IN (SELECT owner FROM removed_shops) AND l.owner<>?
       AND l.price=json_extract(j.value,'$.price')
       AND NOT EXISTS (SELECT 1 FROM deals d WHERE d.listing=l.id AND d.status IN ('Pending','Completed'))
     )

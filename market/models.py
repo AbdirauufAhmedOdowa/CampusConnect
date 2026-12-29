@@ -51,7 +51,12 @@ class Deal(models.Model):
         return f"{self.title} ({self.status})"
 
 
+class RemovedSampleShop(models.Model):
+    key = models.CharField(max_length=20, primary_key=True)
+
+
 class Shop(models.Model):
+    removed = models.BooleanField(default=False, editable=False)
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="shop")
     name = models.CharField(max_length=60, unique=True)
     description = models.CharField(max_length=240, blank=True)

@@ -836,3 +836,11 @@ html.still #grid article:hover,html.still #grid article:hover img,html.still .se
 @media(prefers-reduced-motion:reduce){
  *,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
+
+#dash .shop-switch{display:flex;gap:4px;padding:3px;background:#edf3ef;border-radius:13px}
+#dash .shop-switch button{flex:1 0 auto;height:37px;background:transparent!important;color:var(--forest)!important;box-shadow:none;padding:0 14px}
+#dash .shop-switch button[aria-pressed=true]{background:var(--forest)!important;color:white!important}
+#dash .shop-switch button:focus-visible{outline:2px solid #cf632a}
+#dash .record [data-act^="/shops/"][data-act$="/remove/"]{background:#ffebe4!important;color:#962d19!important;border:1px solid #efcabe}
+#dash .record [data-act^="/shops/"][data-act$="/remove/"]:hover{background:#962d19!important;color:white!important}
+@media(max-width:530px){#dash .shop-switch{width:100%}}

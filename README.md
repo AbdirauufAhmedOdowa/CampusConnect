@@ -82,6 +82,10 @@ Run `npm run dev` from hosted for an ephemeral local SQLite preview. The build r
 
 For a read-only teaching example with fictional data, run `node admin-demo.mjs` from hosted and open admin-demo.html in a browser. No credentials are needed.
 
+## Removing a shop
+
+In **Owner dashboard → Shops → Current**, find the shop by name and confirm **Remove shop**. This hides its listings and cancels pending and accepted sales for this shop only. The member can still buy, and completed orders and receipts remain available. Only the marketplace owner can use **Shops → Removed → Restore shop**. Restoration keeps cancelled orders closed and does not lift an account suspension. Sample shops can be hidden and restored separately.
+
 ## Shopping cart and receipts
 
 Open the market, choose a heart to save an item, or press Add to cart. The cart lives in browser storage. Sign in from checkout to transfer guest items and favourites to this account on the same device. Signed-in favourites and receipts are stored on the server. To share an item, choose Copy product link. Public product pages use /product/<id>/ and real available listings are included in /sitemap.xml.

@@ -167,6 +167,52 @@ class MarketTests(TestCase):
         self.assertEqual(len(snapshot["deals"]), 1)
         self.assertEqual(manager.post(f"/deals/{order}/accept/").status_code, 403)
 
+    def test_owner_can_remove_and_restore_one_shop(self):
+        import json
+        path = self.create()
+        pk = int(path.split("/")[2])
+        buyer, manager = Client(), Client()
+        buyer.force_login(self.buyer)
+        manager.force_login(User.objects.create_superuser("manager", "manager@example.com", "pw"))
+        root = f"/shops/{self.seller.shop.pk}/"
+        self.assertEqual(manager.get(root+"remove/").status_code, 405)
+        for client in [Client(), self.client, buyer]:
+            self.assertEqual(client.post(root+"remove/").status_code, 403)
+        self.assertEqual(buyer.post(path+"buy/", {"price":"3.50"}).status_code, 200)
+        order = buyer.get("/api/state/").json()["deals"][0]["id"]
+        self.assertEqual(self.client.post(f"/deals/{order}/accept/").status_code, 200)
+        self.assertEqual(manager.post(root+"remove/").status_code, 200)
+        self.assertTrue(manager.get("/api/state/").json()["shops"][0]["removed"])
+        state = self.client.get("/api/state/").json()
+        self.assertTrue(state["shopRemoved"])
+        self.assertEqual(state["roles"], ["buyer"])
+        self.assertFalse(state["shops"])
+        self.assertFalse(state["items"])
+        self.assertEqual(state["deals"][0]["status"], "Cancelled")
+        self.assertEqual(self.client.post("/shop/", {"name":"Changed"}).status_code, 403)
+        self.assertEqual(buyer.get(f"/product/{pk}/").status_code, 404)
+        self.assertEqual(buyer.get(path+"photo/").status_code, 404)
+        self.assertNotContains(Client().get("/sitemap.xml"), f"/product/{pk}/")
+        lines = json.dumps([{"id":pk, "qty":1, "price":"3.50"}])
+        self.assertEqual(buyer.post("/checkout/", {"lines":lines}).status_code, 409)
+        self.assertEqual(self.client.post(root+"restore/").status_code, 403)
+        self.assertEqual(manager.post(root+"restore/").status_code, 200)
+        self.assertEqual(buyer.get(f"/product/{pk}/").status_code, 200)
+        self.assertEqual(buyer.get("/api/state/").json()["deals"][0]["status"], "Cancelled")
+
+    def test_owner_can_hide_sample_shop(self):
+        call_command("seed")
+        manager = Client()
+        manager.force_login(User.objects.create_superuser("manager", "manager@example.com", "pw"))
+        root = "/shops/sample-tech/"
+        def public_categories():
+            return {i["category"] for i in Client().get("/api/state/").json()["items"]}
+        self.assertIn("Electronics", public_categories())
+        self.assertEqual(manager.post(root+"remove/").status_code, 200)
+        self.assertNotIn("Electronics", public_categories())
+        self.assertEqual(manager.post(root+"restore/").status_code, 200)
+        self.assertIn("Electronics", public_categories())
+
     def test_admin_and_guests(self):
         path = self.create()
         guest = Client()
