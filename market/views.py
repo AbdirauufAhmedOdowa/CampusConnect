@@ -97,6 +97,12 @@ def payload(user):
         if admin:
             store.update(owner=shop.owner_id, date=shop.created.isoformat())
         stores[shop.owner_id] = store
+    # Resolve permissions from the signed-in account, never form fields.
+    data["roles"] = ["buyer"] if signed else []
+    if uid in stores:
+        data["roles"].append("seller")
+    if admin:
+        data["roles"].append("owner")
     data["shops"] = list(stores.values())
     busy = set(Deal.objects.filter(status__in=["Pending", "Completed"]).values_list("listing_id", flat=True))
     for item in Listing.objects.select_related("seller").defer("photo"):

@@ -20,7 +20,7 @@ const app=src.slice(src.indexOf('const $ ='),src.indexOf('let state ='))+
   src.slice(src.indexOf('const esc ='),src.indexOf('function notify('))+
   'const myShop=()=>null,whatsapp=()=>"",orderChat=()=>"",shareButton=()=>"",practiceRows=()=>state.deals.slice(0,3);\n'+
   'const when=iso=>new Date(iso).toLocaleDateString("en-GB");let page="admin",section="",selectedMember="",sortBy="value";\n'+
-  src.slice(src.indexOf('function dashboard()'),src.indexOf('function accountPanel()'))+
+  src.slice(src.indexOf('let shopOnly='),src.indexOf('function accountPanel()'))+
   '\nfunction navigate(){section="";selectedMember="";dashboard()} dashboard();';
 const html=`<!doctype html><html lang="so"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">

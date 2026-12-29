@@ -140,6 +140,33 @@ class MarketTests(TestCase):
         sale = buyer.get("/api/state/").json()["deals"][0]
         self.assertEqual((sale["price"], sale["status"]), ("3.50", "Completed"))
 
+    def test_roles_are_derived_from_shop_and_account(self):
+        item = self.create()
+        buyer = Client()
+        self.assertEqual(buyer.get("/api/state/").json()["roles"], [])
+        buyer.force_login(self.buyer)
+        self.assertEqual(buyer.get("/api/state/").json()["roles"], ["buyer"])
+        self.assertEqual(self.client.get("/api/state/").json()["roles"], ["buyer", "seller"])
+        self.assertEqual(buyer.post(item+"buy/").status_code, 200)
+        order = buyer.get("/api/state/").json()["deals"][0]["id"]
+        other = Client()
+        user = User.objects.create_user("Other", password="test-other")
+        Contact.objects.create(user=user, whatsapp="+12025550126")
+        other.force_login(user)
+        other.post("/shop/", {"name": "Other Store", "admin": 1, "roles": "owner"})
+        snapshot = other.get("/api/state/").json()
+        self.assertEqual(snapshot["roles"], ["buyer", "seller"])
+        self.assertFalse(snapshot["admin"])
+        self.assertEqual(snapshot["members"], [])
+        self.assertEqual(snapshot["deals"], [])
+        self.assertEqual(other.post(f"/deals/{order}/accept/", {"admin": 1}).status_code, 403)
+        manager = Client()
+        manager.force_login(User.objects.create_superuser("owner", "owner@example.com", "pw"))
+        snapshot = manager.get("/api/state/").json()
+        self.assertEqual(snapshot["roles"], ["buyer", "owner"])
+        self.assertEqual(len(snapshot["deals"]), 1)
+        self.assertEqual(manager.post(f"/deals/{order}/accept/").status_code, 403)
+
     def test_admin_and_guests(self):
         path = self.create()
         guest = Client()

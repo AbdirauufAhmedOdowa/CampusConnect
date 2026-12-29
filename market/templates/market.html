@@ -21,14 +21,14 @@
 <body>
 <header>
   <div class="wrap bar">
-    <a class="brand" href="/" aria-label="CampusConnect home"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><path fill="#e92d73" d="M6 12h28l3 21q0 4-4 4H7q-4 0-4-4z"/><path stroke="white" stroke-width="3" d="M13 14v-3a7 7 0 0114 0v3" fill="none"/><path fill="white" d="m8 22 12-5 12 5-12 5zM13 26v4q7 5 14 0v-4l-7 3z"/><path stroke="white" d="M31 22v6"/></svg>Campus<span>Connect</span></a>
+    <a class="brand" href="/" aria-label="CampusConnect home"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><path fill="#e92d73" d="M6 12h28l3 21q0 4-4 4H7q-4 0-4-4z"/><path stroke="currentColor" stroke-width="3" d="M13 14v-3a7 7 0 0114 0v3" fill="none"/><path fill="white" d="m8 22 12-5 12 5-12 5zM13 26v4q7 5 14 0v-4l-7 3z"/><path stroke="white" d="M31 22v6"/></svg>Campus<span>Connect</span></a>
     <nav aria-label="Main">
       <a href="/" data-page="browse" class="active">Market</a>
       <a href="#shops" data-page="shops">Shops</a>
       <a href="#saved" data-page="saved"><i data-lucide="heart"></i>Favourites<span id="favCount"></span></a>
       <a href="#cart" data-page="cart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h3l3 13h12l2-10H6"/><circle cx="10" cy="20" r="1"/><circle cx="19" cy="20" r="1"/></svg>Cart <b id="cartCount">0</b></a>
-      <a href="#dashboard" data-page="dashboard" hidden>Dashboard</a>
-      <a href="#admin" data-page="admin" hidden>Admin</a>
+      <a href="#orders" data-page="orders" hidden>My orders</a>
+      <a href="#owner" data-page="admin" hidden>Owner dashboard</a>
     </nav>
     <div class="actions">
       <button id="account">Sign in</button>
@@ -46,15 +46,20 @@
     <img src="{% static 'img/gear.webp' %}" alt="" fetchpriority="high">
     <div>
       <div class="eyebrow">Mogadishu · Student market</div>
-      <h1>Your campus<br>marketplace<span>.</span></h1>
+      <h1>Your campus<br><em>marketplace</em><span>.</span></h1>
       <p>Find what you need. Sell what you’ve outgrown.</p>
       <form id="search" role="search">
         <i data-lucide="search"></i>
-        <input type="search" id="query" aria-label="Search listings" placeholder="Search the market">
+        <input type="search" id="query" aria-label="Search listings" placeholder="Find an item">
         <button class="primary">Search</button>
       </form>
     </div>
   </section>
+  <div class="benefits">
+    <div><i data-lucide="store"></i><span><strong>Student shops</strong>Buy directly from students</span></div>
+    <div><i data-lucide="message-circle"></i><span><strong>WhatsApp chat</strong>Ask the seller about an item</span></div>
+    <div><i data-lucide="map-pin"></i><span><strong>Campus pickup</strong>Choose a spot to meet</span></div>
+  </div>
   <div id="profile" hidden></div>
 
   <div id="categories" role="group" aria-label="Categories"></div>
@@ -86,7 +91,7 @@
     <button data-copy="">Copy public link</button>
   </div>
   <div><strong>Explore</strong><a href="/" data-page="browse">Marketplace</a><a href="#shops" data-page="shops">Campus shops</a><a href="#saved" data-page="saved">Favourites</a></div>
-  <div><strong>Your account</strong><a href="#cart" data-page="cart">Shopping cart</a><a href="#dashboard" data-page="dashboard">Orders &amp; receipts</a><a href="#seller" data-page="seller">Seller dashboard</a><a href="#admin" data-page="admin">Manager sign in</a></div>
+  <div><strong>Your account</strong><a href="#cart" data-page="cart">Shopping cart</a><a href="#orders" data-page="orders">Orders &amp; receipts</a><a href="#dashboard" data-page="dashboard">Dashboard</a></div>
   <div><strong>Safe shopping</strong><p>Meet in a public place on campus. Check the item before you pay the seller.</p></div>
   <div class="bottom">© 2026 CampusConnect <span>Campus pickup · USD</span></div>
 </footer>

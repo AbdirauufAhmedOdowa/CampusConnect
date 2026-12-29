@@ -163,7 +163,10 @@ async function marketState(db,member){
    return {...r,shopId:store.id,seller:store.name,id:r.id+100,image:'/items/'+(r.id+100)+'/photo/'};
  }).concat(sample.items.map(r=>({...r,seller:'Campus sample',visible:true,shopId:''}))).map(r=>({...r,saved:fav.has(r.id)}));
  const deals=(transactions?.results||[]).map(row=>({...row,listing:row.listing+100}));
- return {...guest,user:m.name,email:m.email,whatsapp:m.whatsapp||"",admin,canClaim:!!member&&!admin&&!directory.results.length,
+ const roles=member?['buyer']:[];
+ if(shops.has(m.id))roles.push('seller');
+ if(admin)roles.push('owner');
+ return {...guest,roles,user:m.name,email:m.email,whatsapp:m.whatsapp||"",admin,canClaim:!!member&&!admin&&!directory.results.length,
     practice:(practice?.results||[]).map(p=>({...p,lines:JSON.parse(p.lines)})), items,shops:[...shops.values()],deals,members:admin?directory.results:[]};
 }
 async function saveShop(db,user,request){

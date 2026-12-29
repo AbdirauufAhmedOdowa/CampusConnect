@@ -21,10 +21,10 @@ On Linux or macOS, create the environment with `python3 -m venv .venv` and repla
 ## Class walkthrough
 
 1. The public marketplace shows active listings without login. Try filtering by Textbooks, opening a product and looking through Shops. Sample shops and the nine example products are for classroom practice only.
-2. Choose Open a shop, register with a name, email, WhatsApp number and unique password, then enter a shop name and description. Each account can manage one shop. Use My shop to edit it or post a product with a pickup point, price and photo. For class use a fictional phone number such as +12025550123. Signed-in users can see this number.
-3. In a separate browser profile open that listing and request a purchase. Register or sign in and confirm. The seller sees the buyer's name, email and WhatsApp number under My shop, then Orders. Either person can cancel a pending request. The seller selects Accept to confirm the reservation, then Complete after payment and pickup. The app takes no payments and sends no email.
-4. The buyer's Dashboard and seller's My shop show separate histories. Only completed orders count toward totals. Mark as sold changes availability for offline sales without recording a buyer or revenue.
-5. Use an existing Django superuser or run `.\.venv\Scripts\python.exe manage.py createsuperuser` once. Sign in at http://127.0.0.1:8000/admin/ and open http://127.0.0.1:8000/#admin in the same browser. Review Accounts, Shops, All orders, Listings, Top sellers and Top buyers. Switch between total value and number of items. Open Orders on an account to see its individual history. Suspended sellers' listings are hidden and their pending orders are cancelled.
+2. Choose Open a shop, register with a name, email, WhatsApp number and unique password, then enter a shop name and description. Each account can manage one shop. Use Shop dashboard to edit it or post a product with a pickup point, price and photo. For class use a fictional phone number such as +12025550123. Signed-in users can see this number.
+3. In a separate browser profile open that listing and request a purchase. Register or sign in and confirm. The seller sees the buyer's name, email and WhatsApp number under Shop dashboard, then Orders. Either person can cancel a pending request. The seller selects Accept to confirm the reservation, then Complete after payment and pickup. The app takes no payments and sends no email.
+4. The buyer's My orders and seller's Shop dashboard show separate histories. Only completed orders count toward totals. Mark as sold changes availability for offline sales without recording a buyer or revenue.
+5. Use an existing Django superuser or run `.\.venv\Scripts\python.exe manage.py createsuperuser` once. Sign in at http://127.0.0.1:8000/admin/ and open http://127.0.0.1:8000/#owner in the same browser. Review Accounts, Shops, All orders, Listings, Top sellers and Top buyers. Switch between total value and number of items. Open Orders on an account to see its individual history. Suspended sellers' listings are hidden and their pending orders are cancelled.
 
 ## Updating a Windows Git checkout
 
@@ -71,8 +71,10 @@ The Django app above and the Worker implementation under `hosted/` use the same 
 ```sh
 python hosted/render_home.py
 cd hosted
+npm ci
 node build.mjs
 node verify.mjs
+npm run test:ui
 node scripts/validate-artifact.mjs
 ```
 
@@ -95,5 +97,35 @@ To test the shared UI against a temporary Worker database, install the developme
 - Launch the Windows project once with Start-Windows.bat. Keep that terminal open. Save edits in VS Code, then reload the browser. Django restarts its development process automatically for ordinary Python edits. The page requests updated CSS and JavaScript after a save. Model schema changes still require migrations, and installed package changes can require a restart.
 - Shopping activity is stored in the database immediately. Visible dashboards check for changes every 30 seconds and when the tab becomes visible again. The check waits while you edit a form. Refresh updates the active dashboard without losing the current section or search. A failing check shows a retry notice.
 - The hosted app and the local Django project use separate databases. Refreshing does not publish local files or pull new commits. Deploy the updated hosted build for public code changes. Hosted CSS and JavaScript use an automatic version based on the built assets.
-- Visitors can open the home page directly. Managers can use Sign in or the footer's Manager sign in link. Only an existing administrator can see management data. Under Account, choose Change password to replace your password and end other sessions.
+- Use the ordinary Sign in form. The same Dashboard link opens the appropriate workspace for the signed-in account.
 - A hosted owner password reset is an operator-only deployment change. It is restricted to an active administrator and the previous credential version. A temporary password expires in two hours and cannot issue a session before it is replaced. Keep all credentials and rotation data out of Git.
+
+## Dashboards and access
+
+Open `/#dashboard` after signing in. The server derives roles from the account and its shop. A link or a posted role field cannot grant access.
+
+| Route | Access | What it shows |
+| --- | --- | --- |
+| `/#owner` | Marketplace owner | All accounts, shops, listings, orders, completed sales, rankings and recent activity |
+| `/#seller` | Shop owner | Incoming orders for that shop, products, sales and shop settings. Opening a shop enables this view immediately. |
+| `/#orders` | Any signed-in buyer | Personal orders, purchases and receipts, including when the buyer also has a shop |
+
+The original `/#admin` bookmark still opens the owner view. Django's `/admin/` is a separate maintenance interface for the Django installation. The public site uses the hosted account database. No account secrets or database backups belong in Git.
+
+### Check an order
+
+1. Use two separate browser profiles. Open a shop in the first and list an item. Request that item from the second account.
+2. The seller receives a Pending request. The item is reserved. The seller can accept it and arrange pickup through WhatsApp.
+3. The seller chooses Complete after handing over the item and receiving payment. Cancellation before completion releases the reservation. The owner can cancel an open order for moderation. Only the selling account can accept or complete it.
+4. Open Overview as the owner. Select a status to inspect those orders. Shops → Orders lists incoming orders for one shop. Accounts → Orders includes both buying and selling.
+5. Use the search field, date and status filters to narrow the report. Export CSV downloads the visible order rows. Each secondhand item has its own order and a multi-item checkout shares one receipt. Reporting uses order creation time. The seven and thirty day filters use rolling periods. Only completed orders contribute to sales totals.
+
+The owner overview shows recent registrations, products and orders by creation time. It is not a permanent audit log. Practice transactions stay out of live shop and owner reports.
+
+### Design references
+
+- [Shopify roles](https://help.shopify.com/en/manual/your-account/users/roles/)
+- [Dokan marketplace overview](https://dokan.co/docs/wordpress/dokan-dashboard/admin-dashboard/) and [seller reports](https://dokan.co/docs/wordpress/vendor-dashboard/reports/)
+- [WooCommerce order statuses](https://woocommerce.com/document/managing-orders/order-statuses/)
+
+CampusConnect uses in-person payment and pickup. No external checkout or payment provider is connected.

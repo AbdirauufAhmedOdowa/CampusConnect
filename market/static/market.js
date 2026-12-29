@@ -156,6 +156,8 @@ async function post(url, data = new FormData()) {
 }
 
 const myShop=()=>state.shops.find(s=>s.mine);
+const hasRole=role=>state.roles?.includes(role)===true;
+const homeForRole=()=>hasRole('owner')?'admin':hasRole('seller')?'seller':'orders';
 const samples=[
     {id:'sample-tech',name:'Campus Tech',description:'Laptops, tablets and audio.',categories:['Electronics']},
     {id:'sample-books',name:'Study Corner',description:'Textbooks and classroom supplies.',categories:['Textbooks','Supplies','Dorm']},
@@ -172,7 +174,7 @@ function prepareSamples(){
 let viewed=null,section='',selectedMember='',sortBy='value';
 function phoneField(value=''){
     return `<label>WhatsApp number<input class="form-control" type="tel" name="whatsapp" autocomplete="tel" inputmode="tel" required maxlength="32" placeholder="+252 61 XXX XXXX" value="${esc(value)}"></label>
-    <small>Include your country code. Somali numbers can start with 0. The admin and sellers you order from can see your number. If you open a shop, signed-in customers can also see it.</small>`;
+    <small>Include your country code. Somali numbers can start with 0. The marketplace owner and sellers you order from can see your number. If you open a shop, signed-in customers can also see it.</small>`;
 }
 function editPhone(resume){
     openPanel(`<h2 id="dialogtitle">${state.whatsapp?'Update':'Add'} WhatsApp number</h2>
@@ -238,8 +240,11 @@ function header(){
     $('#joinTab').hidden=signed;
     $('#account').innerHTML=icons['user-round']+(signed?'Account':'Sign in');
     $('[data-page="admin"]').hidden=!state.admin;
-    $('[data-page="dashboard"]').hidden=!signed;
-    $('#sell span').textContent=myShop()?'My shop':'Open a shop';
+    $('nav [data-page="orders"]').hidden=!signed;
+    const incoming=state.deals.filter(d=>d.selling&&d.status==='Pending'&&!d.accepted).length;
+    $('#sell span').textContent=myShop()?'Shop dashboard'+(incoming?' ('+incoming+')':''):'Open a shop';
+    $('#sell').setAttribute('aria-label',$('#sell span').textContent);
+    $('#sell').title=myShop()?'Manage your own shop':'Open a shop';
     if(!signed){
         const ids=JSON.parse(localStorage.getItem('cc_saved')||'[]');
         state.items.forEach(i=>i.saved=ids.includes(i.id));
@@ -249,17 +254,19 @@ function go(next){
     if(dialog.open)dialog.close();
     header();
     if(next==='mine')next='seller';
-    if(!state.user && ['seller','admin','dashboard'].includes(next)){
+    if(next==='owner')next='admin';
+    if(next==='dashboard'&&state.user)next=homeForRole();
+    if(!state.user && ['seller','admin','orders','dashboard'].includes(next)){
         return auth('login',()=>go(next));
     }
-    if(next==='admin'&&!state.admin){notify('Use your administrator account to access this page.');next='dashboard'}
+    if(next==='admin'&&!hasRole('owner')){notify('Marketplace owner access required.');next=homeForRole()}
     if(next==='seller'&&!myShop())return sell();
-    if(!['seller','dashboard','admin','shops','cart','saved','browse'].includes(next)&&!next.startsWith('shop/'))next='browse';
+    if(!['seller','orders','admin','shops','cart','saved','browse'].includes(next)&&!next.startsWith('shop/'))next='browse';
     viewed=next.startsWith('shop/')?lookup(next.slice(5)):null;
     if(!viewed&&next.startsWith('shop/'))next='shops';
     if(page!==next){section='';selectedMember='';reveals?.disconnect()}
     page=next;
-    const isDash=['admin','seller','dashboard'].includes(next);
+    const isDash=['admin','seller','orders'].includes(next);
     $('#dash').hidden=!isDash;
     $('#directory').hidden=next!=='shops';
     $('#cart').hidden=next!=='cart';
@@ -271,7 +278,7 @@ function go(next){
     $('#sort').value='new';
     category='All items';
     document.querySelectorAll('[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===(viewed?'shops':page)));
-    history.replaceState(null,'',page==='browse'?'/':'/#'+page);
+    history.replaceState(null,'',page==='browse'?'/':'/#'+(page==='admin'?'owner':page));
     if(next==='cart')return renderCart();
     if(isDash)return dashboard();
     if(page==='shops')return directory();
@@ -310,7 +317,7 @@ async function navigate(target){
 }
 function sell(){
     if(!state.user)return auth('register',sell);
-    if(myShop())return navigate('seller');
+    if(myShop()){section='Orders';return navigate('seller')}
     if(!state.whatsapp)return editPhone(editShop);
     editShop();
 }
@@ -396,7 +403,7 @@ function render(motion) {
 }
 dialog.addEventListener('close',()=>{
     if(location.pathname.startsWith('/product/')&&!dialog.open)
-        history.replaceState(null,'',page==='browse'?'/':'/#'+page);
+        history.replaceState(null,'',page==='browse'?'/':'/#'+(page==='admin'?'owner':page));
 });
 function detail(item) {
     if(item.visible)history.replaceState(null,'','/product/'+item.id+'/');
@@ -425,7 +432,7 @@ function detail(item) {
             if(!state.whatsapp)return editPhone(request);
             const current=itemById(item.id);
             if(!current||current.locked||current.sold||current.mine)return notify('This product is no longer available to buy.');
-            confirmAction('Request purchase?',current.title+' · '+price(current)+'. The seller will see your name, email and WhatsApp number. Arrange payment and pickup with the seller. No money is charged here.','Confirm request','/items/'+item.id+'/buy/','dashboard',current.price);
+            confirmAction('Request purchase?',current.title+' · '+price(current)+'. The seller will see your name, email and WhatsApp number. Arrange payment and pickup with the seller. No money is charged here.','Confirm request','/items/'+item.id+'/buy/','orders',current.price);
         }
         if(!state.user)return auth('register',request);
         request();
@@ -534,7 +541,7 @@ async function refresh(){
     useState(await readState());
 }
 function dashboardVisible(){
-    return ['admin','dashboard','seller'].includes(page)&&state.user&&!dialog.open&&!document.hidden;
+    return ['admin','orders','seller'].includes(page)&&state.user&&!dialog.open&&!document.hidden;
 }
 async function syncDashboard(manual=false){
     if(readingDashboard||(!manual&&!dashboardVisible()))return;
@@ -548,15 +555,17 @@ async function syncDashboard(manual=false){
             location.replace('/');
             return;
         }
-        if(!manual&&document.activeElement?.matches('input:focus,select:focus,textarea:focus'))return;
+        if(!manual&&document.activeElement?.matches('input:focus,select:focus,textarea:focus')&&state.admin===next.admin)return;
         useState(next);
         if(same&&!manual){syncLabel();return}
-        if((page==='admin'&&!state.admin)||(page==='seller'&&!myShop()))return go('dashboard');
-        const filter=$('#filterUser')?.value;
+        if((page==='admin'&&!state.admin)||(page==='seller'&&!myShop()))return go('orders');
+        const filter=$('#filterUser')?.value, status=$('#stage')?.value, period=$('#period')?.value;
         header();
         dashboard();
-        if(filter&&$('#filterUser')){
-            $('#filterUser').value=filter;
+        if($('#filterUser')){
+            if($('#stage'))$('#stage').value=status||'';
+            if($('#period'))$('#period').value=period||'';
+            $('#filterUser').value=filter||'';
             $('#filterUser').dispatchEvent(new Event('input'));
         }
     }catch(e){
@@ -635,17 +644,13 @@ function auth(mode='login',resume){
             await mergeGuest();
             dialog.close();
             header();
-            go(resume?page:state.admin?'admin':myShop()?'seller':'dashboard');
+            go(resume?page:homeForRole());
             if(resume)resume();
         }catch(e){if($('#entry .error'))$('#entry .error').textContent=e.message;else report(e)}
         finally{button.disabled=false}
     };
 }
 const when=iso=>new Date(iso).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
-function practiceRows(){
-    const rows=JSON.parse(localStorage.getItem('cc_practice')||'null');
-    return rows||[['Scientific Calculator',12,'Student A','Student B'],['Canvas Backpack',18,'Student C','Student D'],['Wireless Headphones',45,'Student E','Student F']].map(([title,price,buyer,seller],i)=>({title,price,buyer,seller,status:'Completed',date:new Date(Date.now()-(i+1)*86400000).toISOString()}));
-}
 function confirmAction(title, text, label, url, destination,expectedPrice){
     openPanel(`<h2 id="dialogtitle">${esc(title)}</h2><p>${esc(text)}</p>
         <button class="primary" id="proceed">${esc(label)}</button><button class="switch" id="cancel">Go back</button>`);
@@ -658,7 +663,10 @@ function confirmAction(title, text, label, url, destination,expectedPrice){
             await post(url,form);
             await refresh();
             dialog.close();
-            if(destination==='dashboard'&&url.endsWith('/buy/'))section='My orders';
+            if(destination==='orders'&&url.endsWith('/buy/')){
+                sessionStorage.setItem('cc_tab_orders','My orders');
+                section='My orders';
+            }
             go(destination);
             if(url.endsWith('/buy/')){
                 const order=state.deals.find(d=>d.buying&&d.status==='Pending'&&d.listing===Number(url.split('/')[2]));
@@ -677,8 +685,79 @@ function confirmAction(title, text, label, url, destination,expectedPrice){
         }catch(e){report(e);btn.disabled=false}
     };
 }
+let shopOnly=false;
+const countLabel=(n,word)=>n+' '+word+(n===1?'':'s');
+const stages=['Pending','Accepted','Completed','Cancelled'];
+const stage=d=>d.status==='Pending'&&d.accepted?'Accepted':d.status;
+function orderTools(rows,report){
+    const options=['All statuses',...stages].map((s,i)=>
+        `<option value="${i?s:''}">${s} (${i?rows.filter(d=>stage(d)===s).length:rows.length})</option>`);
+    return `<select class="form-select" id="stage" aria-label="Order status">${options.join('')}</select>
+        <select class="form-select" id="period" aria-label="Order date">
+        <option value="">All dates</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+        ${report?'<button id="downloadOrders">Export CSV</button>':''}
+        <small role="status" id="reportTotal"></small>`;
+}
+function downloadOrders(rows){
+    // Quote every field and prevent user-supplied names from becoming spreadsheet formulas.
+    const cell=value=>{
+        const s=String(value??'').replace(/[\r\n\t]/g,' ');
+        return '"'+(/^\s*[+\-=@]/.test(s)?"'":"")+s.replaceAll('"','""')+'"';
+    };
+    const table=[['Order','Placed (UTC)','Item','Buyer','Seller','Status','Amount (USD)'],
+        ...rows.map(d=>[d.id,d.date,d.title,d.buyer,d.seller,stage(d),Number(d.price).toFixed(2)])];
+    const csv=table.map(line=>line.map(cell).join(',')).join('\r\n');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+    a.download='CampusConnect-'+(page==='admin'?'market':'shop')+'-orders.csv';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function overview(orders,shops,entries){
+    const table=$('#dataTable');
+    const counts=stages.map(s=>orders.filter(d=>stage(d)===s).length);
+    const recent=[
+        ...orders.map(d=>[d.date,'All orders',d.title,`Order #${d.id} · ${stage(d)} · ${price(d)}`]),
+        ...shops.map(s=>[s.date,'Shops',s.name,'Shop registered']),
+        ...entries.map(i=>[i.date,'Listings',i.title,'Listed by '+i.seller]),
+        ...state.members.map(m=>[m.date,'Accounts',m.name,'Account registered'])
+    ].filter(([date])=>date).sort((a,b)=>Date.parse(b[0])-Date.parse(a[0])).slice(0,8);
+    const sales=new Map();
+    for(const d of orders.filter(d=>d.status==='Completed')){
+        const total=sales.get(d.sellerId)||{count:0,cents:0,name:d.seller};
+        total.count++;
+        total.cents+=Math.round(Number(d.price)*100);
+        sales.set(d.sellerId,total);
+    }
+    const leaders=[...sales].sort((a,b)=>b[1].cents-a[1].cents).slice(0,5);
+    const open=entries.filter(i=>i.visible&&!i.locked).length;
+    table.innerHTML=`<div class="overview">
+      <section class="summary-card"><h2>Order status</h2>
+      <p>${countLabel(open,'available listing')} · ${countLabel(orders.length,'order')}</p>
+      <div class="distribution" aria-hidden="true">${counts.map(n=>`<span style="flex:${n}"></span>`).join('')}</div>
+      ${stages.map((s,i)=>`<button class="jump" data-stage="${s}"><span>${s}</span><b>${counts[i]} ›</b></button>`).join('')}
+      </section>
+      <section class="summary-card"><h2>Top shops</h2><p>Ranked by completed sales in USD</p>
+      ${leaders.map(([id,s],i)=>`<button class="jump" data-shop-history="${esc(id)}"><span>${i+1}. ${esc(shops.find(shop=>shop.owner===id)?.name||s.name)}<small>${s.count} sold</small></span><b>${price({price:s.cents/100})} ›</b></button>`).join('')||'<p>Shops appear here after their first completed sale.</p>'}
+      </section>
+      <section class="summary-card activity"><h2>Recent activity</h2><p>Latest registrations, listings and orders by creation date</p>
+      ${recent.map(([date,tab,name,detail])=>`<button class="jump" data-jump="${tab}"><span>${esc(name)}<small>${esc(detail)}</small></span><small>${when(date)} ›</small></button>`).join('')||'<p>No activity yet.</p>'}
+      </section></div>`;
+    table.querySelectorAll('.jump').forEach(b=>b.onclick=()=>{
+        section=b.dataset.jump||'All orders';
+        selectedMember=b.dataset.shopHistory||'';
+        shopOnly=!!selectedMember;
+        dashboard();
+        if(b.dataset.stage){
+            $('#stage').value=b.dataset.stage;
+            $('#stage').dispatchEvent(new Event('change'));
+        }
+    });
+}
+
 function dashboard(){
     const admin=page==='admin',seller=page==='seller',store=myShop();
+    if((admin&&!state.admin)||(seller&&!store))return go('orders');
     const shops=state.shops;
     const entries=state.items.filter(i=>!i.sample&&(admin||i.mine));
     const orders=state.deals.filter(d=>admin||(seller?d.selling:d.buying));
@@ -696,19 +775,19 @@ function dashboard(){
        ['heart','Saved items',state.items.filter(i=>i.saved&&i.visible).length],['package','Open orders',pending],
        ['check','Items bought',completed.length],['store','Total spent',usd(value(completed))]
     ];
-    const tabs=admin?['Top sellers','Shops','Accounts','Top buyers','All orders','Listings','Examples']:seller?['Orders','Products','Sales']:['My orders','Purchases','Receipts','Examples'];
-    if(typeof syncDashboard==='function'&&!section)section=sessionStorage.getItem('cc_tab_'+page)||'';
+    const tabs=admin?['Overview','Shops','All orders','Accounts','Listings','Top sellers','Top buyers']:seller?['Orders','Products','Sales']:['My orders','Purchases','Receipts'];
+    if(typeof syncDashboard==='function'&&!section&&page==='orders')section=sessionStorage.getItem('cc_tab_orders')||'';
     if(!tabs.includes(section))section=tabs[0];
-    if(typeof syncDashboard==='function')sessionStorage.setItem('cc_tab_'+page,section);
-    const heading=admin?'Admin dashboard':seller?store.name:'Hi, '+state.user;
-    const sub=admin?'Marketplace overview':seller?'Seller dashboard':state.email||'Buyer dashboard';
+    if(typeof syncDashboard==='function'&&page==='orders')sessionStorage.setItem('cc_tab_orders',section);
+    const heading=admin?'Owner dashboard':seller?store.name:'My orders';
+    const sub=admin?'CampusConnect · All shops':seller?'Shop dashboard · Your sales':'Buyer · '+state.user;
     $('#dash').innerHTML=`<div class="topline"><div><p class="kicker">${esc(sub)}</p><h1>${esc(heading)}</h1></div>
        <div class="tools">${typeof syncDashboard==='function'?'<small id="syncLabel" class="kicker"></small>':''}<button class="soft" id="reload">Refresh</button>
        ${seller?'<button class="soft" id="editStore">Edit shop</button><button class="soft" id="visit">View shop</button><button class="primary" id="product">Add product</button>':
        admin?shareButton('','Copy public link'):'<button class="primary" id="manage">'+(store?'Manage shop':'Open a shop')+'</button>'}</div></div>
        ${!state.whatsapp?'<div class="promptPhone">Add a WhatsApp number to trade on CampusConnect. <button id="addPhone" class="textlink">Add number</button></div>':''}
        <div class="stats">${stats.map(([icon,label,n])=>`<div><span>${icons[icon]}${label}</span><b>${n}</b></div>`).join('')}</div>
-       <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" class="${section===t?'on':''}">${t}${['Orders','My orders','All orders'].includes(t)&&pending?' ('+pending+')':''}</button>`).join('')}</div>
+       <div class="tabs">${tabs.map(t=>`<button data-tab="${t}" aria-pressed="${section===t}" class="${section===t?'on':''}">${t}${['Orders','My orders','All orders'].includes(t)&&pending?' ('+pending+' open)':''}</button>`).join('')}</div>
        <div id="dataTable"></div>`;
     if($('#addPhone'))$('#addPhone').onclick=()=>editPhone();
     if(typeof syncDashboard==='function'){
@@ -723,11 +802,12 @@ function dashboard(){
     if($('#manage'))$('#manage').onclick=sell;
     document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{section=b.dataset.tab;selectedMember='';dashboard();lift($('#dataTable'))});
     if(section==='Receipts')return receiptList();
-    const examples=section==='Examples', buyers=section==='Top buyers', ranked=buyers||section==='Top sellers';
+    if(section==='Overview')return overview(orders,shops,entries);
+    const buyers=section==='Top buyers', ranked=buyers||section==='Top sellers';
     const users=section==='Accounts',stores=section==='Shops',products=['Products','Listings'].includes(section);
     const people=new Map(state.members.map(m=>[String(m.id),m]));
     const byOwner=new Map(shops.map(s=>[String(s.owner),s]));
-    const filtered=selectedMember&&people.get(selectedMember);
+    const filtered=admin&&selectedMember&&people.get(selectedMember);
     const totals=new Map();
     for(const order of completed){
         for(const [key,field] of [['sellerId','sales'],['buyerId','buys']]){
@@ -747,11 +827,10 @@ function dashboard(){
         rows=state.members.map(summary).filter(r=>users||(stores?r.shop:r.count>0));
         if(ranked)rows.sort((a,b)=>b[sortBy]-a[sortBy]||b.count-a.count||b.value-a.value);
     }else if(products)rows=entries;
-    else if(examples)rows=practiceRows();
-    else rows=(['Purchases','Sales'].includes(section)?completed:orders).filter(d=>!filtered||[d.sellerId,d.buyerId].map(String).includes(selectedMember));
+    else rows=(['Purchases','Sales'].includes(section)?completed:orders).filter(d=>!filtered||String(d.sellerId)===selectedMember||(!shopOnly&&String(d.buyerId)===selectedMember));
     const tag=(name,cls='')=>`<span class="status ${cls}">${esc(name)}</span>`;
     const button=(label,url,question)=>`<button class="soft" data-act="${url}" data-prompt="${esc(question)}">${label}</button>`;
-    const historyBtn=id=>`<button class="soft" data-member="${id}">Orders</button>`;
+    const historyBtn=id=>`<button class="soft" data-member="${id}" data-store="${stores}">Orders</button>`;
     function row(r,index){
         let title,caption,more,info,badge,actions='';
         if(ranked){
@@ -763,7 +842,7 @@ function dashboard(){
             if(r.active&&!r.admin)actions+=whatsapp(r.whatsapp,'Hi '+r.name+', this is CampusConnect support.');
         }else if(users){
             title=r.name;caption=(r.email||'No email')+' · '+(r.whatsapp||'No WhatsApp yet');
-            more=r.admin?'Administrator':r.shop?'Seller':'Buyer';
+            more=r.admin?'Owner':r.shop?'Seller':'Buyer';
             info='Joined '+when(r.date);badge=tag(r.active?'Active':'Suspended',r.active?'good':'');
             actions=historyBtn(r.id);
             if(r.active&&!r.admin)actions+=whatsapp(r.whatsapp,'Hi '+r.name+', this is CampusConnect support.');
@@ -780,31 +859,32 @@ function dashboard(){
             if(admin)actions+=button('Remove','/items/'+r.id+'/delete/','Remove '+r.title+'? Pending orders will be cancelled.');
         }else{
             title=r.title;
-            caption=admin||examples?'Buyer: '+r.buyer+' · Seller: '+r.seller:r.buying?'From '+r.seller:'Buyer: '+r.buyer;
+            caption=admin?'Buyer: '+r.buyer+' · Seller: '+r.seller:r.buying?'From '+r.seller:'Buyer: '+r.buyer;
             if(r.contact)caption+=' · '+r.contact;
-            if(!examples&&r.pickup)caption+=' · Pickup: '+r.pickup;
-            more=price(r);info=when(r.date)+(examples?'':' · #'+r.id);
+            if(r.pickup)caption+=' · Pickup: '+r.pickup;
+            more=price(r);info=when(r.date)+' · #'+r.id;
             badge=tag(r.status==='Pending'&&r.accepted?'Accepted':r.status,r.status==='Completed'?'good':r.status==='Pending'?'pending':'');
-            if(!examples&&r.status==='Pending'){
-                if(r.selling&&!r.accepted)actions+=button('Accept','/deals/'+r.id+'/accept/','Accept this order for '+r.title+'? The item stays reserved until pickup or cancellation.');
-                if(r.selling&&r.accepted)actions+=button('Complete','/deals/'+r.id+'/complete/','Confirm that you received '+price(r)+' and handed over '+r.title+'? No payment is collected here.');
+            if(r.status==='Pending'){
+                if(seller&&r.selling&&!r.accepted)actions+=button('Accept','/deals/'+r.id+'/accept/','Accept this order for '+r.title+'? The item stays reserved until pickup or cancellation.');
+                if(seller&&r.selling&&r.accepted)actions+=button('Complete','/deals/'+r.id+'/complete/','Confirm that you received '+price(r)+' and handed over '+r.title+'? No payment is collected here.');
                 actions+=button('Cancel','/deals/'+r.id+'/cancel/','Cancel the order for '+r.title+'?');
                 if(itemById(r.listing))actions+=`<button class="textlink" data-open="${r.listing}">View</button>`;
             }
-            if(!examples)actions+=orderChat(r);
-            if(!actions)actions=examples?'Practice':'Order #'+r.id;
+            if(!admin)actions+=orderChat(r);
+            if(!actions)actions='Order #'+r.id;
         }
         return `<div class="record"><div><strong>${esc(title)}</strong><small>${esc(caption)}</small></div><div><strong>${esc(more)}</strong><small>${esc(info)}</small></div>${badge}<div class="tools">${actions}</div></div>`;
     }
-    const search=users||stores||products||admin&&!examples&&!ranked;
+    const orderList=['Orders','All orders','My orders','Sales','Purchases'].includes(section);
     const table=$('#dataTable');
-    let hint=examples?'Practice sales on this device · '+usd(value(rows))+' total. Excluded from real sales.':
-        ranked?'Ranked by confirmed orders. Practice purchases are excluded.':
-        users?'Only admins can see this directory.':stores?'Sales include completed orders only.':
-        products?'Select a listing to view details.':'Totals include completed orders only. Payment and pickup are arranged directly.';
+    let hint=ranked?'Ranked by confirmed orders. Practice purchases are excluded.':
+        users?'Only the marketplace owner can see this directory.':stores?'Sales include completed orders only.':
+        products?'Select a listing to view details.':seller?'Accept a request to arrange pickup. Complete it only after payment and handover.':admin?'One row per item. Completed sales exclude cancellations and practice orders.':'Check the item and pay the seller in person at pickup.';
     table.innerHTML=`<p class="hint">${hint}</p>${ranked?'<select id="ranking" aria-label="Rank by" class="form-select"><option value="value">Highest total value</option><option value="count">Most items</option></select>':''}
-        ${filtered?`<div class="memberView"><strong>${esc(filtered.name)} · ${esc(filtered.email)}</strong><p>Sold ${summary(filtered).sales.length} for ${usd(value(summary(filtered).sales))} · Bought ${summary(filtered).buys.length} for ${usd(value(summary(filtered).buys))}</p><button class="textlink" id="clearMember">See all orders</button></div>`:''}
-        ${search?'<input class="form-control" type="search" id="filterUser" aria-label="Filter records" placeholder="Search '+section.toLowerCase()+'">':''}<div class="records"></div>`;
+        ${filtered?`<div class="memberView"><strong>${esc(shopOnly?byOwner.get(selectedMember)?.name:filtered.name)} · ${esc(filtered.email)}</strong><p>Sold ${summary(filtered).sales.length} for ${usd(value(summary(filtered).sales))}${shopOnly?'':' · Bought '+summary(filtered).buys.length+' for '+usd(value(summary(filtered).buys))}</p><button class="textlink" id="clearMember">See all orders</button></div>`:''}
+        <div class="report-filters"><input class="form-control" type="search" id="filterUser" aria-label="Filter records" placeholder="Search ${section.toLowerCase()}">
+        ${orderList?orderTools(rows,admin||seller):''}</div>
+        <div class="records"></div>`;
     if(filtered)$('#clearMember').onclick=()=>{selectedMember='';dashboard()};
     if(ranked){
         $('#ranking').value=sortBy;
@@ -813,30 +893,54 @@ function dashboard(){
     function draw(list){
         const message=list.length!==rows.length?'No matches found.':ranked?'No confirmed sales yet.':stores?'No shops yet.':products?'No products yet.':'No orders yet.';
         $('.records').innerHTML=list.length?list.map(row).join(''):`<div class="empty">${message}
-          <div class="mt-3"><button class="soft" id="browseMore">${seller?'Add product':admin?'View examples':'Browse marketplace'}</button></div></div>`;
+          ${admin||rows.length?'':'<div class="mt-3"><button class="soft" id="browseMore">'+(seller?'Add product':'Browse marketplace')+'</button></div>'}</div>`;
         if($('#browseMore'))$('#browseMore').onclick=()=>{
             if(seller)return editor();
-            if(admin){section='Examples';selectedMember='';return dashboard()}
             go('browse');
         };
         document.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>confirmAction(b.textContent,b.dataset.prompt,b.textContent,b.dataset.act,page));
         document.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>detail(itemById(b.dataset.open)));
-        document.querySelectorAll('[data-member]').forEach(b=>b.onclick=()=>{selectedMember=b.dataset.member;section='All orders';dashboard()});
+        document.querySelectorAll('[data-member]').forEach(b=>b.onclick=()=>{selectedMember=b.dataset.member;shopOnly=b.dataset.store==='true';section='All orders';dashboard()});
         document.querySelectorAll('[data-visit]').forEach(b=>b.onclick=()=>go('shop/'+b.dataset.visit));
     }
-    draw(rows);
-    if(search)$('#filterUser').oninput=e=>draw(rows.filter(r=>[r.name,r.email,r.whatsapp,r.shop?.name,r.seller,r.buyer,r.title,r.contact,r.category,r.status].join(' ').toLowerCase().includes(e.target.value.toLowerCase().trim())));
+    const applyFilters=()=>{
+        const query=$('#filterUser').value.toLowerCase().trim();
+        const status=$('#stage')?.value;
+        const days=Number($('#period')?.value);
+        const list=rows.filter(r=>{
+            if(status&&stage(r)!==status)return false;
+            if(days&&Date.parse(r.date)<Date.now()-days*86400000)return false;
+            return [r.name,r.email,r.whatsapp,r.shop?.name,r.seller,r.buyer,r.title,r.contact,r.category,
+                stage(r),'#'+r.id,orderList&&byOwner.get(String(r.sellerId))?.name]
+                .join(' ').toLowerCase().includes(query);
+        });
+        if(orderList){
+            $('#reportTotal').textContent=countLabel(list.length,'order')+' · Completed value '+usd(value(list.filter(d=>d.status==='Completed')));
+            if($('#downloadOrders')){
+                $('#downloadOrders').disabled=!list.length;
+                $('#downloadOrders').onclick=()=>downloadOrders(list);
+            }
+        }
+        draw(list);
+    };
+    $('#filterUser').oninput=applyFilters;
+    if(orderList)$('#stage').onchange=$('#period').onchange=applyFilters;
+    applyFilters();
 }
+
 function accountPanel(){
     openPanel(`<h2 id="dialogtitle">${esc(state.user)}</h2><p>${esc(state.email)}</p>
        <p>WhatsApp · ${esc(state.whatsapp||'Not added')}</p>
        <div class="buttons"><button class="soft" id="phone">${state.whatsapp?'Update':'Add'} number</button>
        ${shareButton('','Copy public link')}</div>
-       <div class="buttons">${state.admin?'<button class="primary" id="manageSite">Admin dashboard</button>':''}
-       ${state.admin&&!state.hosted?'<a href="/admin/" class="soft">Django admin</a>':''}
+       <div class="buttons">${state.admin?'<button class="primary" id="manageSite">Owner dashboard</button>':''}
+       ${myShop()?'<button id="myStore">Shop dashboard</button>':''}
+       <button id="personalOrders">My orders</button>
        <button id="changePassword" class="soft">Change password</button><button id="out" class="soft">${icons['log-out']} Sign out</button></div>
        ${state.canClaim?'<button class="switch" id="claim">Activate admin access</button>':''}`);
     $('#phone').onclick=()=>editPhone();
+    $('#personalOrders').onclick=()=>navigate('orders');
+    if($('#myStore'))$('#myStore').onclick=()=>navigate('seller');
     if($('#manageSite'))$('#manageSite').onclick=()=>navigate('admin');
     $('#changePassword').onclick=()=>updatePassword();
     $('#out').onclick=async()=>{
@@ -851,14 +955,16 @@ async function start(){
     document.querySelectorAll('[data-lucide]').forEach(el=>el.outerHTML=icons[el.dataset.lucide]);
 
     $('#joinTab').onclick=()=>auth('register');
-    const symbols = ['layout-grid','laptop','book-open','pencil-ruler','shirt','lamp','ellipsis'];
-    $('#categories').innerHTML = ['All items',...state.categories].map((c,i)=>
-        `<button data-category="${esc(c)}">${icons[symbols[i]]}${esc(c)}</button>`).join('');
+    const photos = {'All items':[0,3,7,6],Electronics:[2],Textbooks:[1],Supplies:[4],Fashion:[6],Dorm:[5],Other:[8]};
+    $('#categories').innerHTML = ['All items',...state.categories].map(c=>{
+        const images=(photos[c] || photos.Other).map(n=>`<img src="/static/img/${n}.webp" alt="">`).join('');
+        return `<button data-category="${esc(c)}"><span class="category-photo">${images}</span>${esc(c)}</button>`;
+    }).join('');
     document.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{
         if(category===b.dataset.category)return;
         category=b.dataset.category;
         render('reorder');
-        pulse(b.querySelector('svg'));
+        pulse(b.querySelector('.category-photo'));
     });
     document.querySelectorAll('[data-page]').forEach(b=>b.onclick=async e=>{
         e.preventDefault();await navigate(b.dataset.page)
@@ -894,7 +1000,10 @@ async function start(){
         go('browse');
         return auth(initial==='signup'?'register':'login');
     }
-    if(!state.user&&['dashboard','seller','admin'].includes(initial))go('browse');
+    if(!state.user&&['orders','seller','admin','dashboard','owner'].includes(initial)){
+        go('browse');
+        history.replaceState(null,'','/#'+initial);
+    }
     go(initial||'browse');
 }
 
@@ -1005,7 +1114,7 @@ function review(mode){
             rows.forEach(r=>delete cart[r.id]);
             localStorage.setItem(cartKey(),JSON.stringify(cart));
             await refresh();
-            go('dashboard');section='Receipts';dashboard();
+            go('orders');section='Receipts';dashboard();
             showReceipt(result.receipt);
         }catch(error){
             dialog.close();
