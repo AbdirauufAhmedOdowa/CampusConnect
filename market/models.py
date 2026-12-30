@@ -20,6 +20,10 @@ class Listing(models.Model):
     # Keep small compressed uploads in the database so a deploy won't erase them.
     photo = models.BinaryField(blank=True, null=True)
     sample_image = models.CharField(max_length=32, blank=True, editable=False)
+    moderation = models.CharField(max_length=16, default="Active")
+    hidden = models.BooleanField(default=False)
+    extra1 = models.BinaryField(null=True)
+    extra2 = models.BinaryField(null=True)
     sold = models.BooleanField(default=False)
     saved_by = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name="saved", blank=True)
     created = models.DateTimeField(auto_now_add=True)
@@ -33,6 +37,10 @@ class Listing(models.Model):
 
 class Deal(models.Model):
     receipt = models.CharField(max_length=32, blank=True, default="")
+    legacyWindow = models.DateTimeField(null=True)
+    acceptedAt = models.DateTimeField(null=True)
+    closedAt = models.DateTimeField(null=True)
+    received = models.DateTimeField(null=True)
     accepted = models.BooleanField(default=False)
     pickup = models.CharField(max_length=60, blank=True)
     listing = models.ForeignKey(Listing, on_delete=models.SET_NULL, null=True)
@@ -56,6 +64,9 @@ class RemovedSampleShop(models.Model):
 
 
 class Shop(models.Model):
+    campus = models.CharField(max_length=80, blank=True)
+    avatar = models.BinaryField(null=True)
+    public_chat = models.BooleanField(default=False)
     removed = models.BooleanField(default=False, editable=False)
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="shop")
     name = models.CharField(max_length=60, unique=True)
@@ -71,6 +82,12 @@ class Shop(models.Model):
 
 
 class Contact(models.Model):
+    university = models.CharField(max_length=80, blank=True)
+    verified = models.BooleanField(default=False)
+    restricted = models.BooleanField(default=False)
+    erased = models.BooleanField(default=False)
+    recovery = models.CharField(max_length=64, blank=True)
+    revision = models.PositiveIntegerField(default=0)
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="contact")
     whatsapp = models.CharField(max_length=16, validators=[
         RegexValidator(r"^\+[1-9][0-9]{7,14}$", "Use an international phone number.")
@@ -85,3 +102,28 @@ class PracticeReceipt(models.Model):
     code = models.CharField(max_length=32, unique=True)
     date = models.DateTimeField(auto_now_add=True)
     lines = models.JSONField()
+
+
+class Report(models.Model):
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    kind = models.CharField(max_length=16)
+    target = models.CharField(max_length=64)
+    severity = models.CharField(max_length=12)
+    reason = models.CharField(max_length=500)
+    status = models.CharField(max_length=16, default="Open")
+    date = models.DateTimeField(auto_now_add=True)
+
+
+class Audit(models.Model):
+    actor = models.CharField(max_length=64)
+    kind = models.CharField(max_length=16)
+    target = models.CharField(max_length=64)
+    action = models.CharField(max_length=32)
+    reason = models.CharField(max_length=500)
+    date = models.DateTimeField(auto_now_add=True)
+
+
+class RateBucket(models.Model):
+    key = models.CharField(max_length=64, primary_key=True)
+    hits = models.PositiveIntegerField(default=0)
+    expires = models.DateTimeField(db_index=True)

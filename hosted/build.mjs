@@ -1,3 +1,4 @@
+import {buildSync} from 'esbuild';
 import {createHash} from 'node:crypto';
 import {readFileSync as read,writeFileSync as write, readdirSync as list,cpSync as cp,mkdirSync as mkdir} from 'node:fs';
 const mime={css:'text/css',js:'text/javascript',webp:'image/webp',woff2:'font/woff2',txt:'text/plain'};
@@ -18,4 +19,5 @@ const html=source.replace(/(<div id="grid" aria-live="polite">)[\s\S]*?(<\/div>\
 mkdir("dist/server",{recursive:true});
 cp('drizzle','dist/drizzle',{recursive:true});
 
-write('dist/server/index.js','const ownerHash='+JSON.stringify(keyHash)+', assets='+JSON.stringify(assets)+', html='+JSON.stringify(html)+', sample='+JSON.stringify(data)+';\n'+read('worker.js','utf8'));
+const decoder=buildSync({banner:{js:"const Buffer=Uint8Array;"},stdin:{contents:"import jpeg from 'jpeg-js'; export default jpeg",resolveDir:process.cwd()},bundle:true,write:false,platform:"browser",format:"iife",globalName:"jpegLib",minify:true}).outputFiles[0].text;
+write('dist/server/index.js',decoder+'\nconst ownerHash='+JSON.stringify(keyHash)+', assets='+JSON.stringify(assets)+', html='+JSON.stringify(html)+', sample='+JSON.stringify(data)+';\n'+read('operations.js','utf8')+'\n'+read('worker.js','utf8'));

@@ -8,6 +8,8 @@
     "test:ui": "node build.mjs && node test-ui.mjs"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
+    "jpeg-js": "^0.4.4",
     "jsdom": "31.3.0"
   }
 }

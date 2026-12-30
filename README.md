@@ -1,4 +1,6 @@
-# CampusConnect
+# CampusConnect 2.0
+
+See [the implementation report and deployment checklist](RELEASE-2.md) for the owner workspace, data migration, security model, test results and remaining launch work.
 
 A secondhand marketplace for university students. Students advertise used items, save listings and choose a campus pickup location. Buyers can contact sellers through WhatsApp. Students arrange payment and pickup themselves.
 
@@ -21,10 +23,10 @@ On Linux or macOS, create the environment with `python3 -m venv .venv` and repla
 ## Class walkthrough
 
 1. The public marketplace shows active listings without login. Try filtering by Textbooks, opening a product and looking through Shops. Sample shops and the nine example products are for classroom practice only.
-2. Choose Open a shop, register with a name, email, WhatsApp number and unique password, then enter a shop name and description. Each account can manage one shop. Use Shop dashboard to edit it or post a product with a pickup point, price and photo. For class use a fictional phone number such as +12025550123. Signed-in users can see this number.
-3. In a separate browser profile open that listing and request a purchase. Register or sign in and confirm. The seller sees the buyer's name, email and WhatsApp number under Shop dashboard, then Orders. Either person can cancel a pending request. The seller selects Accept to confirm the reservation, then Complete after payment and pickup. The app takes no payments and sends no email.
+2. Choose Open a shop, register with a name, email, WhatsApp number and unique password, then enter a shop name and description. Each account can manage one shop. Use Shop dashboard to edit it or post a product with a pickup point, price and photo. For class use a fictional phone number such as +12025550123. Pre-order WhatsApp sharing is opt-in. Set the university and choose whether to enable chat.
+3. In a separate browser profile open that listing and request a purchase. Register or sign in and confirm. The seller sees the buyer's name and WhatsApp number during the open order under Shop dashboard, then Orders. Either person can cancel a pending request. The seller selects Accept to confirm the reservation, then Complete after payment and pickup. The app takes no payments and sends no email.
 4. The buyer's My orders and seller's Shop dashboard show separate histories. Only completed orders count toward totals. Mark as sold changes availability for offline sales without recording a buyer or revenue.
-5. Use an existing Django superuser or run `.\.venv\Scripts\python.exe manage.py createsuperuser` once. Sign in at http://127.0.0.1:8000/admin/ and open http://127.0.0.1:8000/#owner in the same browser. Review Accounts, Shops, All orders, Listings, Top sellers and Top buyers. Switch between total value and number of items. Open Orders on an account to see its individual history. Suspended sellers' listings are hidden and their pending orders are cancelled.
+5. Use the designated Django owner or run `.\.venv\Scripts\python.exe manage.py createsuperuser` once. Sign in at http://127.0.0.1:8000/admin/ and open http://127.0.0.1:8000/#owner in the same browser. Review Users, Shops, Orders, Listings, Moderation and Audit log. Analytics ranks buyers and sellers by value or item count. Open Details to inspect individual histories. Suspended sellers' listings are hidden and their pending orders are cancelled.
 
 ## Updating a Windows Git checkout
 
@@ -51,14 +53,14 @@ Run `python manage.py test` in the activated environment for the Django test sui
 
 ## Hosting on Render
 
-Push the project contents to your own GitHub repository with manage.py and render.yaml at its root. In Render, create a Blueprint from that repository. Review the free web service and free PostgreSQL database before applying. The build installs dependencies, collects static assets, migrates and loads sample listings. Render generates the session secret. Keep credentials and databases out of Git.
+Push the project contents to your own GitHub repository with manage.py and render.yaml at its root. In Render, create a Blueprint from that repository. Review the free web service and free PostgreSQL database before applying. The build installs dependencies, collects static assets, and migrates. Sample data is optional for local teaching. Render generates the session secret. Keep credentials and databases out of Git.
 
-This configuration is for coursework. Free Render PostgreSQL expires after 30 days. Keep a separate copy of important data. Check the current [Render limits](https://render.com/docs/free) and [Django guide](https://render.com/docs/deploy-django) before deploying. Any registered account can see the WhatsApp numbers on active listings. Registration does not verify student status.
+This configuration is for coursework. Free Render PostgreSQL expires after 30 days. Keep a separate copy of important data. Check the current [Render limits](https://render.com/docs/free) and [Django guide](https://render.com/docs/deploy-django) before deploying. Only shops opting into pre-order chat share WhatsApp numbers with signed-in shoppers. Student verification requires a separate in-person review.
 
 
 ## WhatsApp and public links
 
-Open Account to add or change a WhatsApp number. Existing accounts can still sign in. The app requires a contact number for new registrations and when opening a shop, posting products or placing an order. Local Somali numbers beginning with 0 are converted to international format. Format validation cannot verify ownership. Only use your own number. Administrators can see registered contact information. Shop numbers are visible to signed-in users, and an order shares the buyer's number with the seller. Guest listings omit phone numbers.
+Open Account to add or change a WhatsApp number. Existing accounts can still sign in. The app requires a contact number for new registrations and when opening a shop, posting products or placing an order. Local Somali numbers beginning with 0 are converted to international format. Format validation cannot verify ownership. Only use your own number. Administrators can see registered contact information. Open orders share WhatsApp numbers between the parties. A shop can additionally enable chat before checkout. Guest listings omit phone numbers.
 
 Chat on WhatsApp opens a message draft. Press Send in WhatsApp yourself. A chat does not reserve an item. Request purchase creates the reservation in CampusConnect. A changed price requires refresh and reconfirmation. After the seller accepts, complete the order only after pickup and payment.
 
@@ -84,7 +86,7 @@ For a read-only teaching example with fictional data, run `node admin-demo.mjs` 
 
 ## Removing a shop
 
-In **Owner dashboard → Shops → Current**, find the shop by name and confirm **Remove shop**. This hides its listings and cancels pending and accepted sales for this shop only. The member can still buy, and completed orders and receipts remain available. Only the marketplace owner can use **Shops → Removed → Restore shop**. Restoration keeps cancelled orders closed and does not lift an account suspension. Sample shops can be hidden and restored separately.
+In **Owner dashboard → Shops**, find the shop by name, open **Details**, choose **Remove**, record a reason and confirm. This hides its listings and cancels pending and accepted sales for this shop only. The member can still buy, and completed orders and receipts remain available. Only the marketplace owner can use **Shops → Status → Removed → Details → Restore**. Restoration keeps cancelled orders closed and does not lift an account suspension. Sample shops can be hidden and restored separately.
 
 ## Shopping cart and receipts
 
@@ -102,7 +104,7 @@ To test the shared UI against a temporary Worker database, install the developme
 - Shopping activity is stored in the database immediately. Visible dashboards check for changes every 30 seconds and when the tab becomes visible again. The check waits while you edit a form. Refresh updates the active dashboard without losing the current section or search. A failing check shows a retry notice.
 - The hosted app and the local Django project use separate databases. Refreshing does not publish local files or pull new commits. Deploy the updated hosted build for public code changes. Hosted CSS and JavaScript use an automatic version based on the built assets.
 - Use the ordinary Sign in form. The same Dashboard link opens the appropriate workspace for the signed-in account.
-- A hosted owner password reset is an operator-only deployment change. It is restricted to an active administrator and the previous credential version. A temporary password expires in two hours and cannot issue a session before it is replaced. Keep all credentials and rotation data out of Git.
+- A saved single-use recovery code works on either implementation. Without a code, a hosted owner password reset requires an operator-only deployment change. It is restricted to an active administrator and the previous credential version. A temporary password expires in two hours and cannot issue a session before it is replaced. Keep all credentials and rotation data out of Git.
 
 ## Dashboards and access
 
@@ -114,17 +116,17 @@ Open `/#dashboard` after signing in. The server derives roles from the account a
 | `/#seller` | Shop owner | Incoming orders for that shop, products, sales and shop settings. Opening a shop enables this view immediately. |
 | `/#orders` | Any signed-in buyer | Personal orders, purchases and receipts, including when the buyer also has a shop |
 
-The original `/#admin` bookmark still opens the owner view. Django's `/admin/` is a separate maintenance interface for the Django installation. The public site uses the hosted account database. No account secrets or database backups belong in Git.
+The original `/#admin` bookmark still opens the owner view. Django's `/admin/` accepts owner sign-in. Direct model editing is disabled to keep changes in the audited workflows. The public site uses the hosted account database. No account secrets or database backups belong in Git.
 
 ### Check an order
 
 1. Use two separate browser profiles. Open a shop in the first and list an item. Request that item from the second account.
 2. The seller receives a Pending request. The item is reserved. The seller can accept it and arrange pickup through WhatsApp.
 3. The seller chooses Complete after handing over the item and receiving payment. Cancellation before completion releases the reservation. The owner can cancel an open order for moderation. Only the selling account can accept or complete it.
-4. Open Overview as the owner. Select a status to inspect those orders. Shops → Orders lists incoming orders for one shop. Accounts → Orders includes both buying and selling.
+4. Open Overview as the owner. Select a status to inspect those orders. Shops → Details lists incoming orders for one shop. Users → Details includes both buying and selling.
 5. Use the search field, date and status filters to narrow the report. Export CSV downloads the visible order rows. Each secondhand item has its own order and a multi-item checkout shares one receipt. Reporting uses order creation time. The seven and thirty day filters use rolling periods. Only completed orders contribute to sales totals.
 
-The owner overview shows recent registrations, products and orders by creation time. It is not a permanent audit log. Practice transactions stay out of live shop and owner reports.
+The owner overview shows registration, posting and order cohorts. Completed value uses recorded completion time. Audit log records sensitive actions separately. Practice transactions stay out of live shop and owner reports.
 
 ### Design references
 

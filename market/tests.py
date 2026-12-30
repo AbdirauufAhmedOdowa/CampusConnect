@@ -16,14 +16,14 @@ class MarketTests(TestCase):
         Contact.objects.create(user=self.seller,whatsapp="+12025550123")
         Contact.objects.create(user=self.buyer,whatsapp="+12025550124")
         self.client.force_login(self.seller)
-        self.client.post("/shop/", {"name": "Book Corner"})
+        self.client.post("/shop/", {"name": "Book Corner","chat":"yes","campus":"SIMAD"})
         self.fields = dict(title="Notebook", price="3.50", condition="Good",
-                           category="Supplies", pickup="Library", description="Unused",
+                           category="Supplies", pickup="Library", description="Unused, no missing pages",
                            whatsapp="+12025550123")
 
     def create(self):
         data = BytesIO()
-        Image.new("RGB", (32, 20), "blue").save(data, "PNG")
+        Image.new("RGB", (320, 200), "blue").save(data, "PNG")
         image = SimpleUploadedFile("book.png", data.getvalue(), "image/png")
         response = self.client.post("/items/new/", dict(self.fields, image=image))
         self.assertEqual(response.status_code, 200, response.content)
@@ -69,10 +69,10 @@ class MarketTests(TestCase):
         self.buyer.contact.delete()
         path = self.create()
         self.client.force_login(self.buyer)
-        self.assertEqual(self.client.post(path+"buy/").status_code, 400)
+        self.assertEqual(self.client.post(path+"buy/", {"price":"3.50"}).status_code, 400)
         self.assertEqual(self.client.post("/shop/", {"name":"New store"}).status_code, 400)
         self.assertEqual(self.client.post("/account/profile/", {"whatsapp":"+12025550124"}).status_code, 200)
-        self.assertEqual(self.client.post(path+"buy/").status_code, 200)
+        self.assertEqual(self.client.post(path+"buy/", {"price":"3.50"}).status_code, 200)
 
     def test_crud(self):
         path = self.create()
@@ -81,7 +81,7 @@ class MarketTests(TestCase):
         self.assertEqual(self.client.post(path+"edit/", dict(self.fields, price="2.00")).status_code, 200)
         self.assertEqual(Listing.objects.get().price, 2)
         self.assertEqual(self.client.post(path+"delete/").status_code, 200)
-        self.assertFalse(Listing.objects.exists())
+        self.assertEqual(Listing.objects.get().moderation,"Removed")
 
     def test_owner_only(self):
         path = self.create()
@@ -121,9 +121,9 @@ class MarketTests(TestCase):
         stranger = User.objects.create_user("third")
         Contact.objects.create(user=stranger,whatsapp="+12025550125")
         outsider.force_login(stranger)
-        self.assertEqual(self.client.post(path+"buy/").status_code, 400)
-        self.assertEqual(buyer.post(path+"buy/").status_code, 200)
-        self.assertEqual(outsider.post(path+"buy/").status_code, 409)
+        self.assertEqual(self.client.post(path+"buy/", {"price":"3.50"}).status_code, 400)
+        self.assertEqual(buyer.post(path+"buy/", {"price":"3.50"}).status_code, 200)
+        self.assertEqual(outsider.post(path+"buy/", {"price":"3.50"}).status_code, 409)
         self.assertEqual(self.client.post(path+"edit/", self.fields).status_code, 409)
         order = buyer.get("/api/state/").json()["deals"][0]
         self.assertTrue(order["buying"])
@@ -147,13 +147,13 @@ class MarketTests(TestCase):
         buyer.force_login(self.buyer)
         self.assertEqual(buyer.get("/api/state/").json()["roles"], ["buyer"])
         self.assertEqual(self.client.get("/api/state/").json()["roles"], ["buyer", "seller"])
-        self.assertEqual(buyer.post(item+"buy/").status_code, 200)
+        self.assertEqual(buyer.post(item+"buy/", {"price":"3.50"}).status_code, 200)
         order = buyer.get("/api/state/").json()["deals"][0]["id"]
         other = Client()
         user = User.objects.create_user("Other", password="test-other")
         Contact.objects.create(user=user, whatsapp="+12025550126")
         other.force_login(user)
-        other.post("/shop/", {"name": "Other Store", "admin": 1, "roles": "owner"})
+        other.post("/shop/", {"campus":"SIMAD","name": "Other Store", "admin": 1, "roles": "owner"})
         snapshot = other.get("/api/state/").json()
         self.assertEqual(snapshot["roles"], ["buyer", "seller"])
         self.assertFalse(snapshot["admin"])
@@ -181,7 +181,7 @@ class MarketTests(TestCase):
         self.assertEqual(buyer.post(path+"buy/", {"price":"3.50"}).status_code, 200)
         order = buyer.get("/api/state/").json()["deals"][0]["id"]
         self.assertEqual(self.client.post(f"/deals/{order}/accept/").status_code, 200)
-        self.assertEqual(manager.post(root+"remove/").status_code, 200)
+        self.assertEqual(manager.post(root+"remove/",{"reason":"Safety review"}).status_code, 200)
         self.assertTrue(manager.get("/api/state/").json()["shops"][0]["removed"])
         state = self.client.get("/api/state/").json()
         self.assertTrue(state["shopRemoved"])
@@ -189,14 +189,14 @@ class MarketTests(TestCase):
         self.assertFalse(state["shops"])
         self.assertFalse(state["items"])
         self.assertEqual(state["deals"][0]["status"], "Cancelled")
-        self.assertEqual(self.client.post("/shop/", {"name":"Changed"}).status_code, 403)
+        self.assertEqual(self.client.post("/shop/", {"campus":"SIMAD","name":"Changed"}).status_code, 403)
         self.assertEqual(buyer.get(f"/product/{pk}/").status_code, 404)
         self.assertEqual(buyer.get(path+"photo/").status_code, 404)
         self.assertNotContains(Client().get("/sitemap.xml"), f"/product/{pk}/")
         lines = json.dumps([{"id":pk, "qty":1, "price":"3.50"}])
         self.assertEqual(buyer.post("/checkout/", {"lines":lines}).status_code, 409)
         self.assertEqual(self.client.post(root+"restore/").status_code, 403)
-        self.assertEqual(manager.post(root+"restore/").status_code, 200)
+        self.assertEqual(manager.post(root+"restore/",{"reason":"Review complete"}).status_code, 200)
         self.assertEqual(buyer.get(f"/product/{pk}/").status_code, 200)
         self.assertEqual(buyer.get("/api/state/").json()["deals"][0]["status"], "Cancelled")
 
@@ -208,9 +208,9 @@ class MarketTests(TestCase):
         def public_categories():
             return {i["category"] for i in Client().get("/api/state/").json()["items"]}
         self.assertIn("Electronics", public_categories())
-        self.assertEqual(manager.post(root+"remove/").status_code, 200)
+        self.assertEqual(manager.post(root+"remove/",{"reason":"Safety review"}).status_code, 200)
         self.assertNotIn("Electronics", public_categories())
-        self.assertEqual(manager.post(root+"restore/").status_code, 200)
+        self.assertEqual(manager.post(root+"restore/",{"reason":"Review complete"}).status_code, 200)
         self.assertIn("Electronics", public_categories())
 
     def test_admin_and_guests(self):
@@ -219,17 +219,17 @@ class MarketTests(TestCase):
         self.assertEqual(guest.get(path+"photo/").status_code, 200)
         self.assertEqual(guest.get("/api/state/").json()["items"][0]["whatsapp"], "")
         guest.force_login(self.buyer)
-        guest.post(path+"buy/")
+        guest.post(path+"buy/", {"price":"3.50"})
         admin = Client()
         admin.force_login(User.objects.create_superuser("owner", "owner@example.com", "pw"))
-        url = "/members/%s/toggle/" % self.buyer.pk
+        url = "/manage/user/%s/suspend/" % self.buyer.pk
         self.assertEqual(self.client.post(url).status_code, 403)
         self.assertEqual(self.client.get("/api/state/").json()["members"], [])
         self.assertEqual(len(admin.get("/api/state/").json()["members"]), 3)
-        self.assertEqual(admin.post(url).status_code, 200)
+        self.assertEqual(admin.post(url,{"reason":"Account review"}).status_code, 200)
         self.assertFalse(guest.get("/api/state/").json()["user"])
         self.assertEqual(self.client.get("/api/state/").json()["deals"][0]["status"], "Cancelled")
-        self.assertEqual(admin.post(url).status_code, 200)
+        self.assertEqual(admin.post(url.replace("suspend","reactivate"),{"reason":"Review complete"}).status_code, 200)
 
     def test_invalid_data(self):
         self.assertEqual(self.client.post("/items/new/", self.fields).status_code, 400)
@@ -253,17 +253,17 @@ class MarketTests(TestCase):
         self.assertEqual(data["items"][0]["shopId"], data["shops"][0]["id"])
         self.assertNotIn("owner", data["shops"][0])
         self.assertFalse(data["members"] or data["deals"])
-        self.assertEqual(guest.post(path+"buy/").status_code, 403)
+        self.assertEqual(guest.post(path+"buy/", {"price":"3.50"}).status_code, 403)
         self.buyer.email = "buyer@example.com"
         self.buyer.save()
         guest.force_login(self.buyer)
         self.assertEqual(guest.post("/items/new/", self.fields).status_code, 403)
-        self.assertEqual(guest.post("/shop/", {"name":"book corner"}).status_code, 409)
-        self.assertEqual(guest.post("/shop/", {"name":"Supplies"}).status_code, 200)
-        self.assertEqual(guest.post("/shop/", {"name":"My renamed shop"}).status_code, 200)
-        self.assertEqual(guest.post(path+"buy/").status_code, 200)
+        self.assertEqual(guest.post("/shop/", {"campus":"SIMAD","name":"book corner"}).status_code, 409)
+        self.assertEqual(guest.post("/shop/", {"campus":"SIMAD","name":"Supplies"}).status_code, 200)
+        self.assertEqual(guest.post("/shop/", {"campus":"SIMAD","name":"My renamed shop"}).status_code, 200)
+        self.assertEqual(guest.post(path+"buy/", {"price":"3.50"}).status_code, 200)
         order = self.client.get("/api/state/").json()["deals"][0]
-        self.assertEqual(order["contact"], self.buyer.email)
+        self.assertNotIn("contact", order)
         self.assertNotIn("sellerId", order)
         self.client.post("/deals/%s/accept/" % order["id"])
         self.client.post("/deals/%s/complete/" % order["id"])

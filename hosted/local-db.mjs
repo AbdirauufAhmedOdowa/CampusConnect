@@ -7,5 +7,9 @@ export const DB={prepare(q){const raw={bind(...params){
  const args=params.map(p=>p instanceof ArrayBuffer?new Uint8Array(p):p);
  const all=()=>({results:stmt.all(...args)});
  return {first:()=>stmt.get(...args),all,run:()=>({meta:stmt.run(...args)}),batch:()=>stmt.columns().length?all():({meta:stmt.run(...args)})}
-}};return {...raw,...raw.bind()}},batch:async entries=>entries.map(e=>e.batch())};
+}};return {...raw,...raw.bind()}},batch:async entries=>{
+ sql.exec('BEGIN');
+ try {const rows=entries.map(e=>e.batch());sql.exec('COMMIT');return rows}
+ catch(e){sql.exec('ROLLBACK');throw e}
+}};
 export {sql};

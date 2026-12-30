@@ -163,8 +163,8 @@ nav a.active:after{content:"";height:3px;background:#ff6416;position:absolute;bo
 nav a:hover,footer a:hover{color:white;text-decoration:underline;text-underline-offset:6px}
 #cartCount,#favCount:not(:empty){display:grid;place-items:center;min-width:20px;height:20px;padding:0 4px;background:var(--primary);font-size:.75rem;border-radius:12px}
 #favCount:empty{display:none}
-body button,body .whatsapp,body a.soft{background:var(--primary)!important;color:white!important;border-color:transparent!important;border-radius:10px;padding:9px 14px;line-height:1.4}
-body button:is(:hover,:focus-visible),body .whatsapp:hover,body a.soft:hover{background:#07604b!important;color:white!important}
+body button:where(:not(#office *)),body .whatsapp,body a.soft{background:var(--primary)!important;color:white!important;border-color:transparent!important;border-radius:10px;padding:9px 14px;line-height:1.4}
+body button:where(:not(#office *)):is(:hover,:focus-visible),body .whatsapp:hover,body a.soft:hover{background:#07604b!important;color:white!important}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid white;outline-offset:2px}
 .actions{gap:8px}
 .actions button{white-space:nowrap;padding:10px 13px;font-size:.85rem;min-height:41px}

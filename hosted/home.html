@@ -18,6 +18,8 @@
   <link rel="stylesheet" href="/static/vendor/bootstrap.min.css">
   <link rel="stylesheet" href="/static/market.css?v=%%BUILD%%">
   <link rel="stylesheet" href="/static/dashboard.css?v=%%BUILD%%">
+  <link rel="stylesheet" href="/static/workspace.css?v=%%BUILD%%">
+  <meta property="og:description" content="Student marketplace in Mogadishu">
 </head>
 <body>
 <header>
@@ -42,6 +44,7 @@
     </div>
   </div>
 </header>
+<section id="office" hidden></section>
 <main class="wrap" id="market">
   <section id="cart" hidden></section>
   <section id="dash" hidden></section>
@@ -54,12 +57,12 @@
       <img src="/static/img/book-kit.webp" alt="" fetchpriority="low">
     </div>
     <div class="story">
-      <div class="location"><i data-lucide="map-pin"></i>Mogadishu <span></span> Student marketplace</div>
+      <div class="location"><i data-lucide="map-pin"></i>Mogadishu <span></span> Student marketplace <button data-language>Soomaali</button></div>
       <h1><span>Campus finds.</span> <strong>Student prices.</strong></h1>
       <p>Buy and sell books, tech and everyday essentials with students near you.</p>
       <div class="hero-links">
-        <button id="explore"><span>Shop now</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></button>
-        <a href="#shops" data-page="shops">Explore shops</a>
+        <button id="explore"><span>Browse items</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></button>
+        <a href="/#seller" id="heroSell">Sell an item</a>
       </div>
       <div class="scene-controls">
         <button id="previousSlide" aria-label="Previous collection"><i data-lucide="chevron-down"></i></button>
@@ -77,6 +80,7 @@
   <div id="profile" hidden></div>
 
   <div id="categories" role="group" aria-label="Categories"></div>
+  <div id="facets"></div>
   <div class="heading">
     <div class="results-title"><h2 id="title">Latest listings</h2><span id="count"></span></div>
     <label class="sort"><i data-lucide="arrow-down-up"></i>
@@ -110,6 +114,7 @@
 <footer class="wrap">
   <div class="signature"><a class="brand" href="/">Campus<span>Connect</span></a>
     <p id="note">A marketplace for students in Mogadishu.</p>
+    <button data-language id="language">Soomaali</button> · <button data-help>Help &amp; policies</button><br>
     <button data-copy="">Copy public link</button>
   </div>
   <div><strong>Explore</strong><a href="/" data-page="browse">Marketplace</a><a href="#shops" data-page="shops">Campus shops</a><a href="#saved" data-page="saved">Favourites</a></div>
@@ -121,6 +126,8 @@
 <div id="toast" role="status" hidden></div>
 <script id="initial" type="application/json">{"items": [], "shops": [], "deals": [], "members": [], "user": "", "admin": false, "email": "", "categories": [], "conditions": []}</script>
 <script src="/static/vendor/icons.js"></script>
+<script src="/static/locale.js?v=%%BUILD%%"></script>
+<script src="/static/workspace.js?v=%%BUILD%%"></script>
 <script src="/static/market.js?v=%%BUILD%%"></script>
 </body>
 </html>
